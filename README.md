@@ -60,10 +60,13 @@ After pair programming, use `/share stop` to stop live updates while keeping the
 | `/share delete` | Delete the hosted copy, not local Pi history |
 | `/share drafts on` | Opt in to sharing unsent editor text while live sharing |
 | `/share drafts off` | Disable draft previews and clear the current preview |
+| `/share continue <share>` | Build a new local session from a share id or viewer link; it does not publish |
 
 Pi 1.5 and later ship their own `/share` command (Radius artifact or GitHub gist) and reserve the name for it. On those versions this extension registers **`/pishare`** instead, so read `/share` in the table above as `/pishare`. On older Pi both names work and a bare `/share` reports status. Actions and output are identical under either name.
 
 Resuming Pi never automatically resumes publishing. Uploading again updates the same share when its saved owner entry is available. A revoked share cannot be restarted; delete its hosted copy before creating a new share.
+
+`/share continue <share>` accepts a 32-character share id or a viewer link on the configured service. It reads the public transcript, asks for confirmation, and starts a new local session that holds only the published text: user and reply text become messages, and every other record becomes a text-only custom message. The session keeps no system prompt, tool calls, images, thinking, or signatures, and it **does not publish automatically**. Run `/share start` in it to create a new share with its own owner key.
 
 ### Optional: share what you are typing
 

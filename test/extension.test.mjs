@@ -1,39 +1,108 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import extension, { piHasBuiltInShare } from '../extension/index.ts';
+import extension, { piHasBuiltInShare, shareIdFromArgument } from '../extension/index.ts';
 import { messageRecord, toolRecord } from '../extension/records.mjs';
 import { createService } from '../server/index.mjs';
 
 const suffix = '\n[truncated by pi-share-history]';
+const IMPORT = 'pi-share-history-import-v1';
+const OWNER = 'pi-share-history-owner-v1';
 
+// Creates one share and stores its records through the public API, so a test can
+// hand the extension a real source share. The service accepts 200 records per
+// request, so a large share arrives in several batches.
+async function publishShare(base, key, records, options = {}) {
+  const share = await fetch(base + '/api/shares', {
+    method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: options.title ?? 'source session' }),
+  });
+  if (!share.ok) throw new Error(`Could not create the source share: ${share.status} ${await share.text()}`);
+  const created = await share.json();
+  for (let at = 0; at < records.length; at += 200) {
+    const batch = records.slice(at, at + 200);
+    const stored = await fetch(`${base}/api/shares/${created.id}/records`, {
+      method: 'POST', headers: { Authorization: `Bearer ${created.ownerKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ records: batch, live: Boolean(options.live), draft: options.draft }),
+    });
+    if (!stored.ok) throw new Error(`Could not store source records: ${stored.status} ${await stored.text()}`);
+  }
+  return created;
+}
 // Runs the extension against a real service over a fixed branch and hands the
-// live hooks to the test body.
-async function withExtensionSession(branch, run) {
+// live hooks to the test body. Pi rebuilds the extension for a replacement
+// session, so `newSession` boots a second fake instance with its own branch.
+async function withExtensionSession(branch, run, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pi-ext-'));
   const key = 'extension-test-team-key-at-least-24-characters';
-  const service = createService({ dataDir: dir, uploadKey: key, publicUrl: 'http://localhost:9080' });
+  const service = createService({ dataDir: dir, uploadKey: key, publicUrl: 'http://localhost:9080', ...options.service });
   await new Promise(resolve => service.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${service.server.address().port}`;
   const previous = { url: process.env.PI_SHARE_URL, key: process.env.PI_SHARE_KEY };
   process.env.PI_SHARE_URL = base; process.env.PI_SHARE_KEY = key;
-  const entries = [...branch];
-  const hooks = new Map();
-  let command;
-  const pi = {
-    on: (name, handler) => hooks.set(name, handler),
-    registerCommand: (_name, options) => { command = options.handler; },
-    appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }),
-  };
-  const ctx = { cwd: '/tmp/project', sessionManager: { getBranch: () => entries }, ui: { setStatus() {}, confirm: async () => true, notify() {} } };
-  try {
+  const sessions = [];
+  const current = () => sessions.at(-1);
+  // Rules 36a: the fake supplies a new-session action, message append, custom
+  // entry append, and an idle wait.
+  async function boot(entries) {
+    const session = { entries, hooks: new Map(), command: undefined, notifications: [], statuses: [], idle: true, waited: false, sent: [] };
+    const pi = {
+      on: (name, handler) => session.hooks.set(name, handler),
+      registerCommand: (_name, options) => { session.command = options.handler; },
+      appendEntry: (customType, data) => entries.push({ type: 'custom', customType, data }),
+    };
+    const ui = {
+      setStatus: (_id, text) => session.statuses.push(text),
+      confirm: async () => options.confirm ? options.confirm(session) : true,
+      notify: (text, level) => session.notifications.push({ text, level }),
+    };
+    const newSession = async ({ setup, withSession } = {}) => {
+      // `beforeReplace` sees the state that the extension leaves before Pi tears
+      // the old session down, so a test can prove the order of rule 25b.
+      await options.beforeReplace?.(session);
+      await session.hooks.get('session_shutdown')?.({}, ctx);
+      const replacement = [];
+      const ready = await boot(replacement);
+      await setup?.({
+        appendCustomEntry: (customType, data) => replacement.push({ type: 'custom', customType, data }),
+        appendMessage: message => replacement.push({ type: 'message', message }),
+        appendCustomMessageEntry: (customType, content, display, details) => replacement.push({ type: 'custom_message', customType, content, display, details }),
+      });
+      await withSession?.(ready.ctx);
+      return { cancelled: false };
+    };
+    const ctx = {
+      cwd: '/tmp/project',
+      sessionManager: { getBranch: () => entries },
+      ui,
+      isIdle: () => session.idle,
+      waitForIdle: () => { session.waited = true; return options.waitForIdle ? options.waitForIdle(session) : Promise.resolve(); },
+      newSession,
+      // Rule 33b: a replacement context can reach the agent, so the fake records
+      // any turn that the import starts.
+      sendUserMessage: text => session.sent.push(text),
+      sendMessage: message => session.sent.push(message),
+    };
+    session.ctx = ctx;
+    sessions.push(session);
     await extension(pi);
-    await hooks.get('session_start')({}, ctx);
-    await run({ base, ctx, hooks, command: (action, context) => command(action, context), share: () => entries.find(entry => entry.type === 'custom')?.data });
+    await session.hooks.get('session_start')({}, ctx);
+    return session;
+  }
+  try {
+    await boot([...branch]);
+    await run({
+      base, key, sessions, current,
+      get ctx() { return current().ctx; },
+      get hooks() { return current().hooks; },
+      command: (action, context) => current().command(action, context ?? current().ctx),
+      share: () => current().entries.find(entry => entry.type === 'custom')?.data,
+    });
   } finally {
-    await hooks.get('session_shutdown')?.({}, ctx);
+    await current()?.hooks.get('session_shutdown')?.({}, current().ctx);
     if (previous.url === undefined) delete process.env.PI_SHARE_URL; else process.env.PI_SHARE_URL = previous.url;
     if (previous.key === undefined) delete process.env.PI_SHARE_KEY; else process.env.PI_SHARE_KEY = previous.key;
     await service.close(); rmSync(dir, { recursive: true, force: true });
@@ -247,4 +316,414 @@ test('Pi versions with a built-in /share are detected from the version string', 
   assert.equal(piHasBuiltInShare('2.0.0'), true);
   assert.equal(piHasBuiltInShare(undefined), false);
   assert.equal(piHasBuiltInShare('unknown'), false);
+});
+
+test('continue accepts one share id or the viewer URL under the service URL (24, 24a)', () => {
+  const id = 'A'.repeat(32);
+  const base = 'https://logs.example.com/pi-history';
+  assert.equal(shareIdFromArgument(id, base), id);
+  assert.equal(shareIdFromArgument(`${base}/s/${id}`, base), id);
+  assert.equal(shareIdFromArgument(`${base}/s/${id}/`, base), id);
+  assert.equal(shareIdFromArgument(`${base}/s/${id}#record-7`, base), id);
+  // Rejected: another origin, another path, credentials, a query string, a bad id.
+  for (const argument of [
+    `https://other.example.com/pi-history/s/${id}`,
+    `https://logs.example.com/s/${id}`,
+    `https://logs.example.com/pi-history/other/s/${id}`,
+    `https://logs.example.com/pi-history/s/${id}?ref=1`,
+    `https://user:secret@logs.example.com/pi-history/s/${id}`,
+    `${base}/s/${id}/extra`,
+    `${base}/s/short`,
+    id.slice(0, 31),
+    'not a share',
+    '',
+  ]) assert.throws(() => shareIdFromArgument(argument, base), /Usage: continue <share id or viewer URL>/, argument);
+});
+
+test('continue imports a share as a local session with the marker, roles, order, and text only (24, 26, 29-34, 35)', async () => {
+  const sourceRecords = [
+    { id: 'r1', kind: 'user', timestamp: 1, text: 'First prompt' },
+    {
+      id: 'r2', kind: 'assistant', timestamp: 2, text: 'First answer', model: 'secret-model',
+      thinking: 'private reasoning', errorMessage: 'secret error', signature: 'secret-signature',
+      image: 'image-bytes', path: '/home/publisher/notes.md',
+    },
+    { id: 'r3', kind: 'tool', timestamp: 3, text: '{"command":"ls"}\n\na.txt', errorMessage: 'secret error', signature: 'secret-signature' },
+    { id: 'r4', kind: 'notice', timestamp: 4, text: 'Publisher navigated to another branch.' },
+    { id: 'r5', kind: 'user', timestamp: 5, text: '   ' },
+    { id: 'r6', kind: 'assistant', timestamp: 6, text: 'Second answer' },
+  ];
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const source = await publishShare(base, key, sourceRecords);
+    const shareUrl = `${base}/s/${source.id}`;
+    const before = await fetch(`${base}/api/shares/${source.id}`).then(response => response.json());
+
+    // The URL argument form, one argument. A trailing slash and a fragment are
+    // ignored, and the marker still holds the canonical URL (rules 24, 30b).
+    await command(`continue ${shareUrl}/#record-7`);
+
+    assert.equal(sessions.length, 2, 'the import replaces the session once');
+    const branch = current().entries;
+    // Rule 30: the marker is the first branch entry and names the source share.
+    assert.equal(branch[0].type, 'custom');
+    assert.equal(branch[0].customType, IMPORT);
+    assert.equal(branch[0].data.shareUrl, shareUrl);
+    assert.match(branch[0].data.importedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.equal(new Date(branch[0].data.importedAt).toISOString(), branch[0].data.importedAt);
+
+    // Rules 31 and 32: record order, roles kept, other kinds text-only, empty text skipped.
+    const imported = branch.slice(1);
+    assert.deepEqual(imported.map(entry => entry.type), ['message', 'message', 'custom_message', 'custom_message', 'message']);
+    assert.deepEqual(imported.map(entry => entry.type === 'message' ? entry.message.role : 'custom'), ['user', 'assistant', 'custom', 'custom', 'assistant']);
+    assert.deepEqual(imported.map(entry => entry.type === 'message' ? entry.message.content[0].text : entry.content), [
+      'First prompt', 'First answer', '{"command":"ls"}\n\na.txt', 'Publisher navigated to another branch.', 'Second answer',
+    ]);
+    for (const entry of imported) {
+      if (entry.type === 'custom_message') {
+        // Rule 32a: every custom message carries the canonical share URL.
+        assert.equal(entry.customType, shareUrl);
+        assert.equal(typeof entry.content, 'string');
+        continue;
+      }
+      assert.deepEqual(entry.message.content.map(block => block.type), ['text']);
+    }
+    // Rule 32: no tool call message and no tool result message.
+    assert.equal(branch.some(entry => entry.message?.role === 'toolResult'), false);
+    assert.equal(branch.some(entry => entry.type === 'message' && entry.message.content.some(block => block.type === 'toolCall')), false);
+    // Rule 33: no thinking, error, signature, image, credential, or local path travels.
+    const stored = JSON.stringify(branch);
+    for (const secret of ['private reasoning', 'secret error', 'secret-signature', 'image-bytes', '/home/publisher/notes.md', 'secret-model', source.ownerKey]) {
+      assert.equal(stored.includes(secret), false, secret);
+    }
+    // Rules 25a and 33b: no idle wait and no agent turn.
+    assert.equal(sessions[0].waited, false);
+    assert.deepEqual(current().sent, []);
+    assert.deepEqual(sessions[0].sent, []);
+    // Rule 29: the replaced session keeps its branch.
+    assert.deepEqual(sessions[0].entries, []);
+    // Rules 34 and 34a: no publish, no share creation, no owner entry.
+    assert.equal(branch.some(entry => entry.customType === OWNER), false);
+    const directory = await fetch(base + '/api/shares').then(response => response.json());
+    assert.equal(directory.length, 1);
+    // Rule 35: the source share keeps its records and update time.
+    const after = await fetch(`${base}/api/shares/${source.id}`).then(response => response.json());
+    assert.equal(after.updated, before.updated);
+    assert.deepEqual(after.records, before.records);
+  });
+});
+
+test('continue rejects a missing or revoked share without replacing the session (27, 27a)', async () => {
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    await command(`continue ${'m'.repeat(32)}`);
+    assert.equal(current().notifications.at(-1).level, 'error');
+    assert.match(current().notifications.at(-1).text, /missing or revoked/);
+
+    const revoked = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'prompt' }]);
+    await fetch(`${base}/api/shares/${revoked.id}/revoke`, { method: 'POST', headers: { Authorization: `Bearer ${revoked.ownerKey}` } });
+    await command(`continue ${revoked.id}`);
+    assert.match(current().notifications.at(-1).text, /missing or revoked/);
+
+    assert.equal(current().notifications.filter(entry => entry.level === 'error').length, 2);
+    assert.equal(sessions.length, 1);
+  });
+});
+
+test('continue rejects a share with no non-empty text and one over the record limit (27b, 28)', async () => {
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const empty = await publishShare(base, key, [
+      { id: 'e1', kind: 'user', timestamp: 1, text: '   ' },
+      { id: 'e2', kind: 'assistant', timestamp: 2, text: '' },
+    ]);
+    await command(`continue ${empty.id}`);
+    assert.match(current().notifications.at(-1).text, /no text to import/);
+
+    const many = Array.from({ length: 2001 }, (_, index) => ({ id: `n${index}`, kind: 'user', timestamp: index, text: `prompt ${index}` }));
+    const large = await publishShare(base, key, many);
+    await command(`continue ${large.id}`);
+    const limit = current().notifications.at(-1);
+    assert.equal(limit.level, 'error');
+    assert.match(limit.text, /2001 records/);
+    assert.match(limit.text, /2000/);
+
+    assert.equal(sessions.length, 1);
+  });
+});
+
+test('continue rejects a bad argument, a foreign origin, a missing service URL, and a self-import (24a, 24b, 24c)', async () => {
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const source = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'prompt' }]);
+    for (const action of [
+      'continue',
+      `continue ${source.id} now`,
+      `continue https://elsewhere.example.com/s/${source.id}`,
+      `continue ${base}/s/${source.id}?ref=1`,
+      `continue ${base}/other/${source.id}`,
+    ]) {
+      await command(action);
+      assert.equal(current().notifications.at(-1).level, 'error', action);
+      assert.match(current().notifications.at(-1).text, /Usage: continue <share id or viewer URL>/, action);
+    }
+    assert.equal(sessions.length, 1);
+
+    // Rule 24c: the service URL must be set before an import.
+    const url = process.env.PI_SHARE_URL;
+    delete process.env.PI_SHARE_URL;
+    try {
+      await command(`continue ${source.id}`);
+      assert.match(current().notifications.at(-1).text, /Set PI_SHARE_URL/);
+    } finally { process.env.PI_SHARE_URL = url; }
+    assert.equal(sessions.length, 1);
+
+    // Rule 24b: the share this session already publishes is not a source.
+    await command('start');
+    const own = current().entries.find(entry => entry.customType === OWNER).data;
+    await command(`continue ${own.id}`);
+    assert.match(current().notifications.at(-1).text, /already publishes that share/);
+    assert.equal(sessions.length, 1);
+  });
+});
+
+test('continue reports a Pi context that cannot start a new session and changes nothing (29a)', async () => {
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    await command('start');
+    const live = current().entries.find(entry => entry.customType === OWNER).data;
+    const target = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'target prompt' }]);
+    delete current().ctx.newSession;
+    await command(`continue ${target.id}`);
+
+    assert.match(current().notifications.at(-1).text, /cannot start a new session/);
+    assert.equal(sessions.length, 1);
+    // The current share is untouched because the capability check comes first.
+    const saved = await fetch(`${base}/api/shares/${live.id}`).then(response => response.json());
+    assert.equal(saved.live, true);
+  });
+});
+
+test('continue ignores the draft of the source share (33a)', async () => {
+  await withExtensionSession([], async ({ base, key, current, command }) => {
+    const source = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'sent prompt' }], {
+      live: true, draft: { revision: 1, text: 'unsent draft text' },
+    });
+    await command(`continue ${source.id}`);
+
+    const stored = JSON.stringify(current().entries);
+    assert.equal(stored.includes('sent prompt'), true);
+    assert.equal(stored.includes('unsent draft text'), false);
+  });
+});
+
+test('continue does nothing when the publisher declines the confirmation (25)', async () => {
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const source = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'prompt' }]);
+    await command(`continue ${source.id}`);
+    assert.equal(sessions.length, 1);
+    assert.deepEqual(current().entries, []);
+    assert.deepEqual(current().notifications.filter(entry => entry.level === 'error'), []);
+  }, { confirm: () => false });
+});
+
+test('continue waits for a busy agent and reports one that never settles after 60 seconds (25a)', async (t) => {
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const source = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'prompt' }]);
+    sessions[0].idle = false;
+    await command(`continue ${source.id}`);
+    assert.equal(sessions[0].waited, true);
+    assert.equal(sessions.length, 2);
+  });
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const source = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'prompt' }]);
+    sessions[0].idle = false;
+    const pending = command(`continue ${source.id}`);
+    let spins = 0;
+    while (!sessions[0].waited && spins++ < 5000) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sessions[0].waited, true, 'the import reaches the idle wait');
+    t.mock.timers.tick(60000);
+    await pending;
+    assert.match(current().notifications.at(-1).text, /still busy after 60 seconds/);
+    assert.equal(sessions.length, 1);
+  }, { waitForIdle: () => new Promise(() => {}) });
+});
+
+test('continue flushes and stops the current share before it replaces the session (25b)', async () => {
+  let base, live, replaced;
+  await withExtensionSession([], async ({ base: url, key, sessions, current, command, hooks, ctx }) => {
+    base = url;
+    const target = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'target prompt' }]);
+    await command('start');
+    live = current().entries.find(entry => entry.customType === OWNER).data;
+    await hooks.get('message_end')({ message: { role: 'user', timestamp: 300, content: 'Queued before the import' } }, ctx);
+    await command(`continue ${target.id}`);
+
+    assert.equal(sessions.length, 2);
+    const saved = await fetch(`${base}/api/shares/${live.id}`).then(response => response.json());
+    assert.equal(saved.live, false);
+    assert.ok(saved.records.some(record => record.text === 'Queued before the import'));
+  }, {
+    beforeReplace: async () => { replaced = await fetch(`${base}/api/shares/${live.id}`).then(response => response.json()); },
+  });
+  // The share is already flushed and stopped when Pi replaces the session.
+  assert.equal(replaced.live, false);
+  assert.ok(replaced.records.some(record => record.text === 'Queued before the import'));
+});
+
+test('continue warns that only acknowledged uploads are stored when the final flush fails (25b)', async () => {
+  let firstWarningBeforeReplace;
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const target = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'target prompt' }]);
+    await command('start');
+    const live = current().entries.find(entry => entry.customType === OWNER).data;
+    await fetch(`${base}/api/shares/${live.id}/revoke`, { method: 'POST', headers: { Authorization: `Bearer ${live.ownerKey}` } });
+    await command(`continue ${target.id}`);
+
+    assert.equal(sessions.length, 2);
+    const warnings = sessions[0].notifications.filter(entry => entry.level === 'warning');
+    // The rule-25b warning comes first. `stop()` warns about a failed stop with
+    // its own wording, so the attribution, not the phrase, proves both paths.
+    assert.equal(warnings[0]?.text.startsWith('The final sync failed'), true, JSON.stringify(warnings));
+    assert.ok(warnings.some(entry => entry.text.startsWith('Could not stop the current share')), JSON.stringify(warnings));
+  }, {
+    beforeReplace: session => {
+      firstWarningBeforeReplace = session.notifications.find(entry => entry.level === 'warning')?.text;
+    },
+  });
+  assert.equal(firstWarningBeforeReplace?.startsWith('The final sync failed'), true, firstWarningBeforeReplace);
+});
+
+test('continue still tells the service to stop when the final flush fails (4, 19, 25b)', async () => {
+  let base, live, replaced;
+  // One message fills the share, so the record queued below cannot be stored.
+  await withExtensionSession([{ type: 'message', message: { role: 'user', timestamp: 100, content: 'First prompt' } }], async ({ base: url, key, sessions, current, command, hooks, ctx }) => {
+    base = url;
+    const target = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'target prompt' }]);
+    await command('start');
+    live = current().entries.find(entry => entry.customType === OWNER).data;
+    // The share holds its one allowed record, so the next upload fails and the
+    // final flush fails before `/stop`.
+    await hooks.get('message_end')({ message: { role: 'user', timestamp: 300, content: 'Over the record limit' } }, ctx);
+    await command(`continue ${target.id}`);
+
+    assert.equal(sessions.length, 2);
+    const warnings = sessions[0].notifications.filter(entry => entry.level === 'warning');
+    assert.equal(warnings[0]?.text.startsWith('The final sync failed'), true, JSON.stringify(warnings));
+  }, {
+    service: { maxRecords: 1 },
+    beforeReplace: async () => { replaced = await fetch(`${base}/api/shares/${live.id}`).then(response => response.json()); },
+  });
+  // The stop request still landed, so the share is not live after the import.
+  assert.equal(replaced.live, false);
+  assert.equal(replaced.records.length, 1);
+});
+
+test('a later publish in an imported session creates a new share and uploads no marker or errorMessage (30a, 30c, 34b)', async () => {
+  await withExtensionSession([], async ({ base, key, current, command }) => {
+    const source = await publishShare(base, key, [
+      { id: 'r1', kind: 'user', timestamp: 1, text: 'First prompt' },
+      { id: 'r2', kind: 'assistant', timestamp: 2, text: 'First answer', errorMessage: 'secret error', thinking: 'private reasoning' },
+      { id: 'r3', kind: 'toolResult', timestamp: 3, text: 'command output', errorMessage: 'secret error' },
+    ]);
+    await command(`continue ${source.id}`);
+
+    // Rule 30a: status names the source share before any publish.
+    await command('status');
+    assert.ok(current().notifications.at(-1).text.includes(`Source share: ${base}/s/${source.id}`));
+    assert.match(current().notifications.at(-1).text, /Not shared/);
+
+    await command('upload');
+    const owner = current().entries.find(entry => entry.customType === OWNER).data;
+    assert.notEqual(owner.id, source.id);
+    assert.notEqual(owner.ownerKey, source.ownerKey);
+    const published = await fetch(`${base}/api/shares/${owner.id}`).then(response => response.json());
+    const stored = JSON.stringify(published.records);
+    assert.equal(stored.includes('pi-share-history-import-v1'), false);
+    assert.equal(stored.includes('secret error'), false);
+    assert.equal(stored.includes('private reasoning'), false);
+    assert.equal(published.records.some(record => 'errorMessage' in record), false);
+    // Rule 31: the imported messages keep their role and order in the new share.
+    assert.deepEqual(published.records.map(record => record.kind), ['user', 'assistant']);
+
+    // Rule 30a: status names both the source share and the current viewer URL.
+    await command('status');
+    assert.ok(current().notifications.at(-1).text.includes(`Source share: ${base}/s/${source.id}`));
+    assert.ok(current().notifications.at(-1).text.includes(owner.url));
+  });
+});
+
+test('a later publish keeps every same-role imported message in order (31)', async () => {
+  await withExtensionSession([], async ({ base, key, current, command }) => {
+    const source = await publishShare(base, key, [
+      { id: 'r1', kind: 'user', timestamp: 1000, text: 'p1' },
+      { id: 'r2', kind: 'assistant', timestamp: 1001, text: 'a1' },
+      { id: 'r3', kind: 'user', timestamp: 1002, text: 'p2' },
+      { id: 'r4', kind: 'assistant', timestamp: 1003, text: 'a2' },
+    ]);
+    await command(`continue ${source.id}`);
+    // Distinct message timestamps keep the Pi message ids distinct, so the
+    // publish keeps all four records instead of collapsing same-role pairs.
+    const stamps = current().entries.filter(entry => entry.type === 'message').map(entry => entry.message.timestamp);
+    assert.equal(new Set(stamps).size, stamps.length, `duplicate message timestamps: ${stamps}`);
+
+    await command('upload');
+    const owner = current().entries.find(entry => entry.customType === OWNER).data;
+    const published = await fetch(`${base}/api/shares/${owner.id}`).then(response => response.json());
+    assert.deepEqual(published.records.map(record => record.kind), ['user', 'assistant', 'user', 'assistant']);
+    assert.deepEqual(published.records.map(record => record.text), ['p1', 'a1', 'p2', 'a2']);
+  });
+});
+
+test('stop tells the service the share is not live even when the final flush fails (4, 19)', async () => {
+  // One message fills the share, so the record queued below cannot be stored.
+  await withExtensionSession([{ type: 'message', message: { role: 'user', timestamp: 100, content: 'First prompt' } }], async ({ base, current, command, hooks, ctx }) => {
+    await command('start');
+    const live = current().entries.find(entry => entry.customType === OWNER).data;
+    await hooks.get('message_end')({ message: { role: 'user', timestamp: 300, content: 'Over the record limit' } }, ctx);
+    await command('stop');
+
+    assert.equal(current().notifications.at(-1).level, 'error');
+    // The failed flush did not skip the stop request.
+    const saved = await fetch(`${base}/api/shares/${live.id}`).then(response => response.json());
+    assert.equal(saved.live, false);
+    assert.equal(saved.records.length, 1);
+  }, { service: { maxRecords: 1 } });
+});
+
+test('continue reports a network or service read failure and creates no session (27a)', async () => {
+  await withExtensionSession([], async ({ base, key, sessions, current, command }) => {
+    const source = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'prompt' }]);
+    const url = process.env.PI_SHARE_URL;
+
+    // A closed loopback port, so the read fails before any HTTP response.
+    const closed = createServer(() => {});
+    await new Promise(resolve => closed.listen(0, '127.0.0.1', resolve));
+    const closedPort = closed.address().port;
+    await new Promise(resolve => closed.close(resolve));
+    process.env.PI_SHARE_URL = `http://127.0.0.1:${closedPort}`;
+    try {
+      await command(`continue ${'a'.repeat(32)}`);
+      const failure = current().notifications.at(-1);
+      assert.equal(failure.level, 'error');
+      assert.match(failure.text, /Could not reach the sharing service/);
+    } finally { process.env.PI_SHARE_URL = url; }
+    assert.equal(sessions.length, 1);
+
+    // A reachable service that answers with an error other than a missing share.
+    const broken = createServer((_request, response) => {
+      response.writeHead(503, { 'Content-Type': 'application/json' });
+      response.end('{"error":"maintenance"}');
+    });
+    await new Promise(resolve => broken.listen(0, '127.0.0.1', resolve));
+    process.env.PI_SHARE_URL = `http://127.0.0.1:${broken.address().port}`;
+    try {
+      await command(`continue ${source.id}`);
+      const failure = current().notifications.at(-1);
+      assert.equal(failure.level, 'error');
+      assert.match(failure.text, /returned 503/);
+    } finally {
+      process.env.PI_SHARE_URL = url;
+      await new Promise(resolve => broken.close(resolve));
+    }
+    assert.equal(sessions.length, 1);
+    assert.deepEqual(current().entries, []);
+  });
 });

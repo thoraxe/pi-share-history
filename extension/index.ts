@@ -1,9 +1,50 @@
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { basename } from 'node:path';
 import { messageRecord, toolRecord } from './records.mjs';
 
 type Share = { id: string; ownerKey: string; url: string; server: string };
 const STATE = 'pi-share-history-owner-v1';
+const IMPORT = 'pi-share-history-import-v1';
+const SHARE_ID = /^[A-Za-z0-9_-]{32}$/;
+const IMPORT_RECORD_LIMIT = 2000;
+const IDLE_TIMEOUT_MS = 60000;
+const USAGE = 'Usage: /pishare continue <share id or viewer URL>';
+
+// Rule 24: one bare share id, or the viewer URL under the service URL. A `#`
+// fragment is dropped by URL parsing and one trailing slash is ignored.
+export function shareIdFromArgument(argument: string, base: string): string {
+  if (SHARE_ID.test(argument)) return argument;
+  let viewer: URL;
+  try { viewer = new URL(argument); } catch { throw new Error(USAGE); }
+  const service = new URL(base);
+  if (viewer.origin !== service.origin || viewer.username || viewer.password || viewer.search) throw new Error(USAGE);
+  const prefix = service.pathname.replace(/\/+$/, '');
+  const path = viewer.pathname.endsWith('/') ? viewer.pathname.slice(0, -1) : viewer.pathname;
+  const head = `${prefix}/s/`;
+  const id = path.startsWith(head) ? path.slice(head.length) : '';
+  if (!SHARE_ID.test(id)) throw new Error(USAGE);
+  return id;
+}
+
+// Rules 31 and 33: only the record text and its role travel. Pi stores an
+// assistant message with provider metadata, so the import uses placeholders.
+function importedMessage(record: any, timestamp: number) {
+  const content = [{ type: 'text', text: String(record.text ?? '') }];
+  if (record.kind === 'user') return { role: 'user', content, timestamp };
+  return {
+    role: 'assistant', content, api: 'import', provider: 'pi-share-history', model: 'imported',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: 'stop', timestamp,
+  };
+}
+
+// Rule 30a: the source share of an imported session, read from its branch.
+function importedFrom(context: ExtensionContext): string | undefined {
+  for (const entry of context.sessionManager.getBranch() as any[]) {
+    if (entry.type === 'custom' && entry.customType === IMPORT) return entry.data?.shareUrl;
+  }
+  return undefined;
+}
 
 // Pi 1.5 added its own /share (Radius artifact or GitHub gist). It wins
 // autocomplete and intercepts a bare /share before extension dispatch, so
@@ -92,6 +133,68 @@ export default async function (pi: ExtensionAPI) {
     if (!draftsEnabled) return;
     submittedText = text ?? ctx?.ui.getEditorText();
     setDraft('', true);
+  }
+  async function readShare(base: string, id: string) {
+    // Rule 26: the share read carries no credentials.
+    let response: Response;
+    try { response = await fetch(`${base}/api/shares/${id}`, { redirect: 'error', signal: AbortSignal.timeout(5000) }); }
+    catch (error: any) { throw new Error(`Could not reach the sharing service: ${error.message || error}`); }
+    if (response.status === 404) throw new Error(`Share ${id} is missing or revoked`);
+    if (!response.ok) throw new Error(`Sharing service returned ${response.status}: ${(await response.text()).slice(0, 200)}`);
+    return response.json();
+  }
+  async function waitForIdle(context: ExtensionCommandContext) {
+    if (typeof context.waitForIdle !== 'function') throw new Error('This Pi version cannot wait for the agent to become idle');
+    let timer: any;
+    const timedOut = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`The agent is still busy after ${IDLE_TIMEOUT_MS / 1000} seconds; nothing was imported`)), IDLE_TIMEOUT_MS);
+      timer?.unref?.();
+    });
+    try { await Promise.race([context.waitForIdle(), timedOut]); } finally { clearTimeout(timer); }
+  }
+  async function continueFromShare(argument: string, context: ExtensionCommandContext) {
+    const base = server();
+    if (!argument || /\s/.test(argument)) throw new Error(USAGE);
+    const id = shareIdFromArgument(argument, base);
+    if (share?.id === id) throw new Error('This session already publishes that share; /pishare continue needs another share');
+    const read = await readShare(base, id);
+    const records = Array.isArray(read?.records) ? read.records : [];
+    // Rule 28: a share fails whole, so a partial import never looks complete.
+    if (records.length > IMPORT_RECORD_LIMIT) throw new Error(`The share holds ${records.length} records; /pishare continue imports at most ${IMPORT_RECORD_LIMIT}`);
+    // Rule 27b: a record counts when its text holds a non-whitespace character.
+    const imported = records.filter((record: any) => String(record?.text ?? '').trim());
+    if (!imported.length) throw new Error('The share holds no text to import');
+    const shareUrl = `${base}/s/${id}`;
+    // Rule 29a: report a missing capability before the session is disturbed.
+    if (typeof context.newSession !== 'function') throw new Error('This Pi version cannot start a new session; nothing was imported');
+    if (!await context.ui.confirm('Continue a local session from this share?', `The new Pi session holds only the public text of ${shareUrl}. It replaces this session, which stays in your local history. Nothing is published and no model turn starts.`)) return;
+    if (!context.isIdle?.()) await waitForIdle(context);
+    // Rule 25b: send what is queued before the session goes away, then stop it.
+    try { await flush(); }
+    catch { pending.clear(); pendingDraft = undefined; context.ui.notify('The final sync failed. The service stores only acknowledged uploads.', 'warning'); }
+    if (share) {
+      try { await stop(); }
+      catch { context.ui.notify('Could not stop the current share. The service stores only acknowledged uploads.', 'warning'); }
+    }
+    const importedAt = new Date().toISOString();
+    let count = 0;
+    const result = await context.newSession({
+      setup: async (sessionManager: any) => {
+        // Rule 30: the marker is the first branch entry and names the source share.
+        sessionManager.appendCustomEntry(IMPORT, { shareUrl, importedAt });
+        for (const record of imported) {
+          const timestamp = Date.now();
+          // Rules 32 and 32a: any other kind becomes a text-only custom message.
+          if (record.kind === 'user' || record.kind === 'assistant') sessionManager.appendMessage(importedMessage(record, timestamp));
+          else sessionManager.appendCustomMessageEntry(shareUrl, String(record.text), true);
+          count++;
+        }
+      },
+      withSession: async (replacement: ExtensionContext) => {
+        replacement.ui.notify(`Imported ${count} entries from ${shareUrl}. This session does not publish; run /pishare start to share it.`, 'info');
+      },
+    });
+    if (result?.cancelled) context.ui.notify('A Pi extension cancelled the new session; nothing was imported', 'error');
   }
   function put(record: any) { if (record) { pending.set(record.id, record); status(); } }
   function capture(context: ExtensionContext) {
@@ -224,11 +327,12 @@ export default async function (pi: ExtensionAPI) {
   // Pi 1.5 reserves /share for its own command, so this extension answers to
   // /pishare there and to /share on older versions; both take the same actions.
   const shareCommand = {
-    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off',
+    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | continue <share>',
     handler: async (args, context) => {
       ctx = context;
       const action = args.trim() || 'status';
       try {
+        if (action === 'continue' || action.startsWith('continue ')) return await continueFromShare(action.slice('continue'.length).trim(), context);
         if (action === 'drafts on' || action === 'drafts off') {
           if (action === 'drafts off') {
             disableDrafts(); await flush();
@@ -244,7 +348,13 @@ export default async function (pi: ExtensionAPI) {
           return;
         }
         if (action === 'status') {
-          return context.ui.notify(share ? `${share.url}\n${live ? 'Live sharing enabled' : 'Live sharing stopped'}; draft sharing ${draftsEnabled ? 'ON — PUBLIC' : 'off'}; ${pending.size} pending updates${lastError ? `\n${lastError}` : ''}` : 'Not shared. Use /pishare start or /pishare upload.', 'info');
+          // Rule 30a: an imported session names its source share, and its own
+          // viewer URL after a later publish.
+          const source = importedFrom(context);
+          const lines: string[] = [];
+          if (source) lines.push(`Source share: ${source}`);
+          lines.push(share ? `${share.url}\n${live ? 'Live sharing enabled' : 'Live sharing stopped'}; draft sharing ${draftsEnabled ? 'ON — PUBLIC' : 'off'}; ${pending.size} pending updates${lastError ? `\n${lastError}` : ''}` : 'Not shared. Use /pishare start or /pishare upload.');
+          return context.ui.notify(lines.join('\n'), 'info');
         }
         if (action === 'stop') { await stop(); context.ui.notify('Live updates stopped; the saved transcript is still public.', 'info'); return; }
         if (action === 'revoke' || action === 'delete') {
@@ -258,7 +368,7 @@ export default async function (pi: ExtensionAPI) {
           if (action === 'delete') { share = undefined; pi.appendEntry(STATE, null); }
           status(); context.ui.notify(`Share ${action === 'delete' ? 'deleted' : 'revoked; use /pishare delete to remove stored data'}.`, 'info'); return;
         }
-        if (action !== 'start' && action !== 'upload') throw new Error('Usage: /pishare start|upload|stop|status|revoke|delete|drafts on|off');
+        if (action !== 'start' && action !== 'upload') throw new Error('Usage: /pishare start|upload|stop|status|revoke|delete|drafts on|off|continue <share>');
         if (!await context.ui.confirm('Publish current session publicly?', 'The current branch, prompts, model thinking, source code and tool output will be readable by anyone on the internet. There is no automatic secret redaction. System prompts, thinking signatures, images and internal metadata are omitted. Previously published history is retained.')) return;
         if (!share) {
           const key = process.env.PI_SHARE_KEY;

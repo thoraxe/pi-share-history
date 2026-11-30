@@ -1,6 +1,6 @@
 # Extension Sync
 
-`extension/index.ts` exports the Pi extension factory. All publishing state lives in closure variables created per Pi session. Module-level code is limited to the version helper.
+`extension/index.ts` exports the Pi extension factory. All publishing state lives in closure variables created per Pi session. Module-level code is limited to pure helpers: the version check, the `/share continue` argument parser, the imported message shape, and the import marker reader.
 
 ## Module Map
 
@@ -67,4 +67,5 @@
 - `content()` drops thinking blocks from `text`. `thinking()` joins the text of those blocks and caps it at 24,000 characters. `messageRecord()` sets the field only when the result is not empty, so an older share gains no empty field.
 - Pi rebuilds the extension for a replacement session, so `/share continue` keeps no state across `newSession()`. The old session emits `session_shutdown`, which runs a second `stop()` against the share that the import already stopped. The request is idempotent.
 - `/share continue` clears pending records after a failed final flush. The service stores only acknowledged uploads, and a cleared queue lets the `/stop` request still reach the service.
+- `stop()` flushes, then posts `/stop` even when the flush throws. Rules 4 and 19 require the stop request, so a failed final flush must not leave the share live; the first failure still reaches the caller and the caller still warns.
 - `waitForIdle()` races `context.waitForIdle()` against a 60 s `setTimeout`. Tests drive that timer with `node:test` mock timers, so no production knob exists for it.

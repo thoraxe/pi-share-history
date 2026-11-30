@@ -8,7 +8,7 @@ const IMPORT = 'pi-share-history-import-v1';
 const SHARE_ID = /^[A-Za-z0-9_-]{32}$/;
 const IMPORT_RECORD_LIMIT = 2000;
 const IDLE_TIMEOUT_MS = 60000;
-const USAGE = 'Usage: /pishare continue <share id or viewer URL>';
+const USAGE = 'Usage: continue <share id or viewer URL>';
 
 // Rule 24: one bare share id, or the viewer URL under the service URL. A `#`
 // fragment is dropped by URL parsing and one trailing slash is ignored.
@@ -177,13 +177,18 @@ export default async function (pi: ExtensionAPI) {
       catch { context.ui.notify('Could not stop the current share. The service stores only acknowledged uploads.', 'warning'); }
     }
     const importedAt = new Date().toISOString();
+    // Rules 31 and 33: Pi derives a message id from the role and the message
+    // timestamp, so same-role records need distinct, ordered timestamps. The
+    // record timestamp is not copied, because rules 31 and 33 forbid that.
+    const firstTimestamp = Date.now();
     let count = 0;
     const result = await context.newSession({
       setup: async (sessionManager: any) => {
         // Rule 30: the marker is the first branch entry and names the source share.
         sessionManager.appendCustomEntry(IMPORT, { shareUrl, importedAt });
-        for (const record of imported) {
-          const timestamp = Date.now();
+        for (let index = 0; index < imported.length; index++) {
+          const record = imported[index];
+          const timestamp = firstTimestamp + index + 1;
           // Rules 32 and 32a: any other kind becomes a text-only custom message.
           if (record.kind === 'user' || record.kind === 'assistant') sessionManager.appendMessage(importedMessage(record, timestamp));
           else sessionManager.appendCustomMessageEntry(shareUrl, String(record.text), true);
@@ -266,9 +271,16 @@ export default async function (pi: ExtensionAPI) {
     live = false;
     if (timer) clearInterval(timer);
     timer = undefined;
-    await flush();
-    if (share) await request(share.server, `/api/shares/${share.id}/stop`, share.ownerKey);
+    // Rules 4 and 19: a failed flush must not skip telling the service that the
+    // share is no longer live. Keep the first failure for the caller.
+    let failed: unknown;
+    try { await flush(); } catch (error) { failed = error; }
+    if (share) {
+      try { await request(share.server, `/api/shares/${share.id}/stop`, share.ownerKey); }
+      catch (error) { failed ??= error; }
+    }
     status();
+    if (failed) throw failed;
   }
   pi.on('session_start', (_event, context) => {
     disableDrafts(); pendingDraft = undefined; draftText = '';
@@ -368,7 +380,7 @@ export default async function (pi: ExtensionAPI) {
           if (action === 'delete') { share = undefined; pi.appendEntry(STATE, null); }
           status(); context.ui.notify(`Share ${action === 'delete' ? 'deleted' : 'revoked; use /pishare delete to remove stored data'}.`, 'info'); return;
         }
-        if (action !== 'start' && action !== 'upload') throw new Error('Usage: /pishare start|upload|stop|status|revoke|delete|drafts on|off|continue <share>');
+        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|continue <share>');
         if (!await context.ui.confirm('Publish current session publicly?', 'The current branch, prompts, model thinking, source code and tool output will be readable by anyone on the internet. There is no automatic secret redaction. System prompts, thinking signatures, images and internal metadata are omitted. Previously published history is retained.')) return;
         if (!share) {
           const key = process.env.PI_SHARE_KEY;

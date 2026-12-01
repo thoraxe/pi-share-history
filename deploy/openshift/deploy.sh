@@ -22,7 +22,7 @@ set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ns=${1:-}
-image=${PI_HISTORY_IMAGE:-ghcr.io/thoraxe/pi-share-history:0.1.0}
+image=${PI_HISTORY_IMAGE:-ghcr.io/thoraxe/pi-share-history:0.2.0}
 
 if [ -n "$ns" ]; then
   oc_ns() { oc -n "$ns" "$@"; }

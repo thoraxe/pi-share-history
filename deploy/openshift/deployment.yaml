@@ -44,7 +44,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: pi-history
-          image: ghcr.io/thoraxe/pi-share-history:0.2.0
+          image: ghcr.io/thoraxe/pi-share-history:0.3.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

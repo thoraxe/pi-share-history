@@ -55,13 +55,13 @@ oc get secret pi-history-secrets -o jsonpath='{.data.UPLOAD_KEY}' | base64 -d; e
 The deployment pins a full image version. Change it with `PI_HISTORY_IMAGE`:
 
 ```sh
-PI_HISTORY_IMAGE=ghcr.io/thoraxe/pi-share-history:0.2.0 ./deploy/openshift/deploy.sh
+PI_HISTORY_IMAGE=ghcr.io/thoraxe/pi-share-history:0.3.0 ./deploy/openshift/deploy.sh
 ```
 
 or by hand:
 
 ```sh
-oc set image deployment/pi-history pi-history=ghcr.io/thoraxe/pi-share-history:0.2.0
+oc set image deployment/pi-history pi-history=ghcr.io/thoraxe/pi-share-history:0.3.0
 oc rollout status deployment/pi-history
 ```
 

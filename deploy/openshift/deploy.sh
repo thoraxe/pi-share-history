@@ -5,7 +5,7 @@
 #   ./deploy/openshift/deploy.sh my-ns      # ... into another project you can write to
 #
 # The image is pulled from GitHub Container Registry. Override the version with:
-#   PI_HISTORY_IMAGE=ghcr.io/thoraxe/pi-share-history:0.2.0 ./deploy/openshift/deploy.sh
+#   PI_HISTORY_IMAGE=ghcr.io/thoraxe/pi-share-history:0.3.0 ./deploy/openshift/deploy.sh
 #
 # For a private package, create a pull secret first and name it:
 #   oc create secret docker-registry ghcr-pull \
@@ -22,7 +22,7 @@ set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ns=${1:-}
-image=${PI_HISTORY_IMAGE:-ghcr.io/thoraxe/pi-share-history:0.2.0}
+image=${PI_HISTORY_IMAGE:-ghcr.io/thoraxe/pi-share-history:0.3.0}
 
 if [ -n "$ns" ]; then
   oc_ns() { oc -n "$ns" "$@"; }

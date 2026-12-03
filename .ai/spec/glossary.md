@@ -34,11 +34,11 @@
 | **Tool group** | One disclosure row for consecutive `tool`, `toolResult`, and `bashExecution` records between two messages. |
 | **Failure reason** | A short text that explains a failed tool step. The viewer takes it from the record `errorMessage` or `text` field and shows it in the Read-mode notice. |
 | **Schema version** | An integer stored in the SQLite database. The service compares it with its own schema version at startup. |
-| **Imported session** | A new local Pi session built from a public share. It holds text from the share records and does not publish automatically. |
-| **Imported entry** | A Pi entry that the import builds from one share record. It holds the record text and no other copied record field. |
+| **Imported session** | A new local Pi session built from a public share or a snapshot. It holds text from the source records and does not publish automatically. |
+| **Imported entry** | A Pi entry that the import builds from one source record. It holds the record text and no other copied record field. |
 | **Source share** | The share that `/share continue` reads. |
 | **Current share** | The share that the saved owner entry of the current session names. |
-| **Import marker** | The Pi custom entry `pi-share-history-import-v1`. It identifies an imported session and its source share. |
+| **Import marker** | The Pi custom entry `pi-share-history-import-v1`. It identifies an imported session and its source. |
 | **Idle agent** | An agent with no turn in progress. |
 | **Custom message** | A Pi message with role `custom`. Pi sends its content to the model as a user message. |
 | **Publisher** | A Pi user who runs the extension against the service. |
@@ -60,6 +60,8 @@
 | **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |
 | **Source content** | The data that a source provides before the adapter maps it to a snapshot. |
 | **Source identity** | The stable value that names a source. An `https` source uses the request URL without a credential, query string, or fragment. A `jira` or `file` source joins the named parts with a newline. |
+| **Source selection** | The `--from <kind>` tokens that start a `continue` command. The tokens are `share` and `url`. The `url` token selects the `https` source adapter. |
+| **Source URL** | The canonical address of a non-share source. It is `source.locator` and the `sourceUrl` field of an import marker. |
 | **Source kind** | The `source.kind` value that names an adapter, for example `share`, `https`, `jira`, or `file`. |
 | **Source root** | A configured directory and name that hold file sources. A file locator is a bare name under it. |
 | **Record body** | One record object serialized as JSON. The record bodies have a 20 MiB budget. |

@@ -56,9 +56,13 @@ The publisher drives every state transition from inside Pi through a command. Th
 30a. `/share status` in an imported session MUST show the source share URL. After a later publish, it MUST also show the current viewer URL. [DONE: #54]
 30b. `shareUrl` MUST hold the canonical share URL, without a trailing slash or fragment. [DONE: #54]
 30c. The record allowlist MUST exclude the import marker from uploads. [DONE: #54]
+30d. When `source.kind` is not `share`, the import marker MUST be the first branch entry of the imported session. The marker MUST be a Pi custom entry of type `pi-share-history-import-v1`. It MUST hold `sourceKind`, `sourceUrl`, and `importedAt`. It MUST NOT hold `shareUrl`. `sourceKind` MUST equal `source.kind`. `importedAt` MUST be an ISO 8601 string. [PLANNED: #64]
+30e. `sourceUrl` MUST equal `source.locator` from the snapshot. It MUST NOT hold a credential, a query string, or a fragment. [PLANNED: #64]
+30f. In an imported session from a non-share source, `/share status` MUST show `sourceUrl`. After a later publish it MUST also show the viewer URL. [PLANNED: #64]
 31. Each non-empty record with kind `user` or `assistant` MUST become a message with the same role and text. The imported entries MUST keep the insertion order of the `records` array. [DONE: #54]
 32. Each non-empty record with a kind other than `user` or `assistant` MUST become a text-only custom message. The extension MUST NOT create a tool call message or a tool result message. [DONE: #54]
 32a. Each custom message that the import creates MUST set `customType` to the canonical share URL from rule 30b. [DONE: #54]
+32b. When `source.kind` is not `share`, each imported custom message MUST set `customType` to `sourceUrl` from rule 30d. [PLANNED: #64]
 33. The extension MUST copy the record `text` value. The extension MUST NOT copy other record fields or add image data, `thinking`, `errorMessage`, signatures, credentials, or local session paths. [DONE: #54]
 33a. The extension MUST ignore the share `draft` field. [DONE: #54]
 33b. The import MUST NOT start an agent turn. The agent MUST stay idle until the publisher sends the next prompt. [DONE: #54]
@@ -69,12 +73,36 @@ The publisher drives every state transition from inside Pi through a command. Th
 36. Tests MUST cover a full import, a missing share, a revoked share, an empty share, a foreign-origin argument, and a missing service URL. Tests MUST also cover a share over the 2,000-record limit, a self-import, an invalid argument, and a later publish. Tests MUST assert that the first branch entry holds the import marker with the canonical share URL and an ISO 8601 `importedAt`. Tests MUST assert that imported entries keep record order. Tests MUST assert that a later publish uploads no import marker and no `errorMessage`. Tests MUST assert that each imported custom message sets `customType` to the canonical share URL. Tests MUST assert that an imported entry holds the record text and no `thinking`, image data, signature, credential, or session path. Tests MUST assert that the extension creates no tool call message for a record of another kind. Tests MUST assert that the import does not start publishing, create a share, or write an owner entry. Tests MUST assert that the import does not start an agent turn. Tests MUST assert that the source share keeps the same record count and `updated` value. [DONE: #54]
 36a. The test fake MUST provide a new-session action, a message append action, a custom-entry append action, and an idle wait. [DONE: #54]
 
+### Import from a source URL
+
+37. `/share continue` MUST accept an optional source selection. The form is `--from <kind> <locator>`. The kind MUST be `share` or `url`. [PLANNED: #64]
+37a. When the argument starts with `--from`, the argument MUST hold exactly three tokens: `--from`, the kind, and the locator. It MUST reject any other token count with a usage error. It MUST NOT create a session. [PLANNED: #64]
+37b. When the argument does not start with `--from`, `/share continue` MUST use the `share` kind and the whole argument as the locator. Rules 24 and 24a apply. Rule 37d applies to that locator. [PLANNED: #64]
+37c. `/share continue` MUST reject an unknown kind with a usage error. It MUST NOT send a request. It MUST NOT create a session. [PLANNED: #64]
+37d. For the `share` kind, rules 24, 24a, 24b, 24c, and 25 through 36 apply to the locator token from rule 37a or rule 37b. [PLANNED: #64]
+37e. The `url` kind MUST select the `https` source adapter. The snapshot `source.kind` MUST be `https`. When the snapshot names another kind, `/share continue` MUST report an error that names the received kind. It MUST NOT create a session. [PLANNED: #64]
+37f. For the `url` kind, the locator MUST become the canonical form in `snapshot-contract.md` rule 4g. The extension MUST lower-case the scheme and host and MUST remove the default port before it compares or sends the locator. A rejected locator MUST produce a usage error and MUST NOT create a session. The `url` kind MUST NOT require `PI_SHARE_URL`. [PLANNED: #64]
+37g. For the `url` kind, `/share continue` MUST read one snapshot with the `https` source adapter in `snapshot-contract.md` rules 18d to 18j. The snapshot `source.locator` MUST equal the locator in canonical form from rule 37f. A mismatch MUST be an error and MUST NOT create a session. An adapter error or a rejected snapshot MUST become an error and MUST NOT create a session. [PLANNED: #64]
+37h. For the `url` kind, `/share continue` MUST apply rule 28 to the snapshot records. The error MUST report the record count and the 2,000-record limit. [PLANNED: #64]
+37i. For the `url` kind, `/share continue` MUST report an error when the snapshot holds no non-empty record text. It MUST NOT create a session. Rule 27b defines a non-empty record. [PLANNED: #64]
+37j. Except for rules 26, 27, 27a, 28, 30, 30a, 30b, 32a, 33a, 35, and 36, rules 25 through 36a apply to the `url` kind. Rules 37g and 37i replace rules 26, 27, and 27a. Rule 37h replaces rule 28. In rule 25, read "the snapshot read" for "the share read". [PLANNED: #64]
+37k. For the `url` kind, each non-empty record with kind `user` or `assistant` MUST become a message with the same role and text. Rules 31 and 33 apply. [PLANNED: #64]
+37l. For the `url` kind, each non-empty record with another kind MUST become a text-only custom message. Rule 32 applies. [PLANNED: #64]
+38. Tests MUST serve a local HTTPS endpoint for the `url` kind. Tests MUST NOT use a public URL. Tests MUST cover a full import, an unknown snapshot version, a foreign media type, and a redirect. Tests MUST also cover a network failure, a non-200 status, a timeout, a non-JSON body, and an oversized body. [PLANNED: #64]
+38a. Tests MUST cover a loopback `http` locator, a query string, a fragment, user info, and a snapshot `source.kind` that is not `https`. Tests MUST also cover the `url` kind with no `PI_SHARE_URL`, the `--from share` form, an unknown kind, a two-token argument, and a four-token argument. Tests MUST assert that a rejected locator, an unknown kind, and a wrong token count create no session and send no request. Tests MUST assert that an error creates no session. Tests MUST assert that the request holds no credential. Tests MUST assert that the request holds the snapshot media type in `Accept`. [PLANNED: #64]
+38b. The test process MUST trust the committed certificate of the local HTTPS endpoint. [PLANNED: #64]
+38c. Tests MUST cover an untrusted certificate, a snapshot `source.locator` that differs from the locator, and a JSON array body. Tests MUST assert that an upper-case host and a default port become the canonical locator. [PLANNED: #64]
+38d. Tests MUST assert that the import marker is the first branch entry and holds `sourceKind`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. [PLANNED: #64]
+38e. Tests MUST assert that imported entries keep record order. Tests MUST assert that the import does not publish, create a share, write an owner entry, or start an agent turn. Tests MUST assert that a later publish uploads no import marker. [PLANNED: #64]
+
 ## Configuration Surface
 
 - `PI_SHARE_URL` — service base URL, including the prefix. HTTPS is required except on loopback.
 - `PI_SHARE_KEY` — team upload key. The extension uses it only to create a share.
 - Saved owner entry fields: `id`, `ownerKey`, `url`, `server`.
-- Import record limit: 2,000 records.
+- Import record limit: 2,000 records. It applies to every source kind.
+- `continue` source kinds: `share` (default) and `url`.
+- Snapshot HTTPS trust: tests use a committed certificate and key. The test process trusts that certificate. The certificate MUST stay valid for at least 20 years after the commit date. Production accepts only a certificate that verifies.
 - Idle wait: 60 seconds, overridable for tests.
 - New session start: a Pi context capability. Tests supply a fake.
 
@@ -89,4 +117,4 @@ The publisher drives every state transition from inside Pi through a command. Th
 
 | Ticket | Summary |
 |---|---|
-| — | No planned changes recorded. |
+| #64 | Continue from a generic HTTPS source URL with `--from share` and `--from url`. |

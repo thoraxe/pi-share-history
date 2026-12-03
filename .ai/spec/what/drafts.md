@@ -19,7 +19,7 @@ Draft sharing publishes the text currently in Pi's editor, before submission, to
 8. Drafts MUST be sent as `{revision, text}` with a monotonic revision. The service MUST ignore revisions that are not newer than the stored one.
 9. Drafts MUST live only in memory, MUST NOT be written to SQLite, and MUST NOT become transcript records.
 10. A draft MUST expire 8 seconds after its last update, and the service MUST clear it on `/stop`, `/revoke`, `/delete`, or a non-live upload.
-11. A submitted draft MUST be cleared in the same snapshot as the uploaded history so viewers see the message once.
+11. A submitted draft MUST be cleared in the same upload as the history so viewers see the message once.
 12. Emptied drafts MUST be broadcast so viewers can remove the preview immediately.
 13. The extension MUST show a persistent `DRAFTS PUBLIC` status while draft sharing is on.
 

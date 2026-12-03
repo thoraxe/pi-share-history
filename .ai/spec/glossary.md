@@ -7,6 +7,7 @@
 | **Extension** | The Pi plugin in `extension/`. It captures records and uploads them. |
 | **Share** | One published Pi session. A `shares` row holds its id, title, owner hash, timestamps, live flag, and revoked flag. |
 | **Share id** | The 32-character identifier of a share. It matches `[A-Za-z0-9_-]{32}`. |
+| **Session id** | The stable identifier of a session in a snapshot. For a share it is the share id. For another source it is the source identity in rule 3a form, or its SHA-256 hex digest. It matches `[A-Za-z0-9_-]{1,64}`. |
 | **Service URL** | The normalized base URL in `PI_SHARE_URL`. It includes the path prefix. |
 | **Share URL** | The viewer URL for a share. It is the service URL, `/s/`, and the share id. |
 | **Pi context** | The Pi extension context. It supplies the UI, session manager, and command actions. |
@@ -41,4 +42,26 @@
 | **Idle agent** | An agent with no turn in progress. |
 | **Custom message** | A Pi message with role `custom`. Pi sends its content to the model as a user message. |
 | **Publisher** | A Pi user who runs the extension against the service. |
+| **Pishare secret** | An upload key, an owner key, or a credential that a broker holds. An adapter never adds one to a snapshot. |
+| **Broker output** | The source content or write result that a broker returns. The adapter validates it before it uses it. |
+| **Site URL** | The configured base URL of a Jira site. |
+| **Issue key** | The Jira issue identifier, for example `PROJ-123`. |
+| **Attachment name** | The file name of a Jira attachment. |
+| **Snapshot** | A versioned JSON document that holds publishable records for transfer between adapters. Snapshot `v1` is the only format. |
+| **Source adapter** | An extension module that reads a locator and returns one snapshot. |
+| **Destination adapter** | An extension module that accepts one snapshot and writes it to a destination. |
+| **Reader** | An adapter that reads a snapshot. A source adapter validates its output and a destination adapter validates its input. |
+| **Adapter kind** | The explicit token that selects an adapter, for example `share`, `https`, `jira`, or `file`. |
+| **Command binding** | The command registration that fixes an adapter kind. |
+| **Media type** | The canonical JSON media type of a snapshot, `application/vnd.pi-share.snapshot.v1+json`. |
+| **Locator** | The source or destination address that an adapter uses. It holds no credential. |
+| **Loopback** | `localhost`, `127.0.0.1`, or `[::1]`. |
+| **Credential broker** | A local CLI process that holds a credential and returns source content or a write result. The adapter never receives the credential. |
+| **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |
+| **Source content** | The data that a source provides before the adapter maps it to a snapshot. |
+| **Source identity** | The stable value that names a source. An `https` source uses the request URL without a credential, query string, or fragment. A `jira` or `file` source joins the named parts with a newline. |
+| **Source kind** | The `source.kind` value that names an adapter, for example `share`, `https`, `jira`, or `file`. |
+| **Source root** | A configured directory and name that hold file sources. A file locator is a bare name under it. |
+| **Record body** | One record object serialized as JSON. The record bodies have a 20 MiB budget. |
+| **Write result** | The broker output for a destination write. It holds a boolean `ok`. The adapter maps it to the result in `what/snapshot-contract.md` rule 19. |
 | **Viewer** | A browser that reads the directory or a transcript. It needs no authentication. |

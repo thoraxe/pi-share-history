@@ -75,7 +75,7 @@ The publisher drives every state transition from inside Pi through a command. Th
 
 ### Import from a source URL
 
-37. `/share continue` MUST accept an optional source selection. The form is `--from <kind> <locator>`. The kind MUST be `share` or `url`. [DONE: #64]
+37. `/share continue` MUST accept an optional source selection. The form is `--from <kind> <locator>`. The kind MUST be `share`, `url`, or `file`. [PLANNED: #67]
 37a. When the argument starts with `--from`, the argument MUST hold exactly three tokens: `--from`, the kind, and the locator. It MUST reject any other token count with a usage error. It MUST NOT create a session. [DONE: #64]
 37b. When the argument does not start with `--from`, `/share continue` MUST use the `share` kind and the whole argument as the locator. Rules 24 and 24a apply. Rule 37d applies to that locator. [DONE: #64]
 37c. `/share continue` MUST reject an unknown kind with a usage error. It MUST NOT send a request. It MUST NOT create a session. [DONE: #64]
@@ -95,13 +95,34 @@ The publisher drives every state transition from inside Pi through a command. Th
 38d. Tests MUST assert that the import marker is the first branch entry and holds `sourceKind`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. [DONE: #64]
 38e. Tests MUST assert that imported entries keep record order. Tests MUST assert that the import does not publish, create a share, write an owner entry, or start an agent turn. Tests MUST assert that a later publish uploads no import marker. [DONE: #64]
 
+### Import from a local file
+
+39. The `file` kind MUST select the `file` source adapter. The snapshot `source.kind` MUST be `file`. When the snapshot names another kind, `/share continue` MUST report an error that names the received kind. It MUST NOT create a session. [PLANNED: #67]
+39a. For the `file` kind, the locator MUST be a file name in `snapshot-contract.md` rule 4e form. A rejected locator MUST produce a usage error. It MUST NOT create a session. [PLANNED: #67]
+39b. The `file` kind MUST NOT require `PI_SHARE_URL`. [PLANNED: #67]
+39c. For the `file` kind, `/share continue` MUST read one snapshot with the `file` source adapter. The snapshot `source.locator` MUST equal the locator token. A mismatch MUST be an error. It MUST NOT create a session. [PLANNED: #67]
+39d. When `PI_SHARE_FILE_ROOT` is not set or does not name a directory, the `file` kind MUST report an error. It MUST NOT create a session. [PLANNED: #67]
+39e. An adapter error from the `file` kind MUST become an error. The error MUST name the file name and the failure reason. It MUST NOT create a session. [PLANNED: #67]
+39f. For the `file` kind, `/share continue` MUST apply rule 28 to the snapshot records. The error MUST report the record count and the 2,000-record limit. [PLANNED: #67]
+39g. For the `file` kind, `/share continue` MUST report an error when the snapshot holds no non-empty record text. It MUST NOT create a session. Rule 27b defines a non-empty record. [PLANNED: #67]
+39h. Rules 25 through 36a apply to the `file` kind, except for rules 24, 26, 27, 27a, 28, 30, 30a, 30b, 32a, 33a, 35, and 36. Rule 39c replaces rule 26. Rules 39e and 39g replace rules 27 and 27a. Rule 39f replaces rule 28. In rule 25, read "the snapshot read" for "the share read". [PLANNED: #67]
+39i. For the `file` kind, each non-empty record with kind `user` or `assistant` MUST become a message with the same role and text. Rules 31 and 33 apply. [PLANNED: #67]
+39j. For the `file` kind, each non-empty record with another kind MUST become a text-only custom message. Rule 32 applies. [PLANNED: #67]
+40. Tests MUST use a temporary source root. Tests MUST write snapshot files there. Tests MUST cover a full import, a missing file, an invalid JSON body, an unknown version, an oversized file, and an empty snapshot. [PLANNED: #67]
+40a. Tests MUST assert that the source file is byte-identical after the import. Tests MUST assert that the source root holds no new file. Tests MUST assert that an error creates no session. [PLANNED: #67]
+40b. Tests MUST cover a locator with a directory, an absolute path, a home directory, `.`, and `..`. Tests MUST cover a snapshot `source.locator` that differs from the locator. Tests MUST cover a `source.kind` that is not `file`. Tests MUST assert that a rejected locator creates no session and reads no file. [PLANNED: #67]
+40c. Tests MUST cover an unset `PI_SHARE_FILE_ROOT` and a symbolic link outside the source root. Tests MUST assert that a directory locator reports an error. [PLANNED: #67]
+40d. Tests MUST assert that the import marker holds `sourceKind` `file`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. Tests MUST assert that the import does not publish or start an agent turn. [PLANNED: #67]
+40e. Tests MUST assert that the import writes no owner entry. Tests MUST assert that the snapshot `session.id` stays stable across two reads of one file. [PLANNED: #67]
+
 ## Configuration Surface
 
 - `PI_SHARE_URL` — service base URL, including the prefix. HTTPS is required except on loopback.
 - `PI_SHARE_KEY` — team upload key. The extension uses it only to create a share.
 - Saved owner entry fields: `id`, `ownerKey`, `url`, `server`.
 - Import record limit: 2,000 records. It applies to every source kind.
-- `continue` source kinds: `share` (default) and `url`.
+- `continue` source kinds: `share` (default), `url`, and `file`.
+- `PI_SHARE_FILE_ROOT` — the source root directory for the `file` kind. The snapshot contract defines the locator form and the read rules.
 - Snapshot HTTPS trust: tests use a committed certificate and key. The test process trusts that certificate. The certificate MUST stay valid for at least 20 years after the commit date. Production accepts only a certificate that verifies.
 - Idle wait: 60 seconds, overridable for tests.
 - New session start: a Pi context capability. Tests supply a fake.
@@ -118,3 +139,4 @@ The publisher drives every state transition from inside Pi through a command. Th
 | Ticket | Summary |
 |---|---|
 | #64 | Continue from a generic HTTPS source URL with `--from share` and `--from url`. |
+| #67 | Continue from a local snapshot file with `--from file`. |

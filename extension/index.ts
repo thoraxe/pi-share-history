@@ -1,14 +1,20 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { basename } from 'node:path';
 import { messageRecord, toolRecord } from './records.mjs';
+import { SnapshotError, canonicalLocator } from './snapshot.mjs';
+import { AdapterError, readSnapshot } from './adapters/https-source.mjs';
 
 type Share = { id: string; ownerKey: string; url: string; server: string };
+// Rule 37: the source selection that `/share continue` accepts.
+type ContinueSource = { kind: 'share' | 'url'; locator: string };
+// Rule 30d: a non-share import marker names the source kind and the source URL.
+type ImportMarker = { shareUrl: string; importedAt: string } | { sourceKind: string; sourceUrl: string; importedAt: string };
 const STATE = 'pi-share-history-owner-v1';
 const IMPORT = 'pi-share-history-import-v1';
 const SHARE_ID = /^[A-Za-z0-9_-]{32}$/;
 const IMPORT_RECORD_LIMIT = 2000;
 const IDLE_TIMEOUT_MS = 60000;
-const USAGE = 'Usage: continue <share id or viewer URL>';
+const USAGE = 'Usage: continue [--from share|url] <share id, viewer URL, or HTTPS snapshot URL>';
 
 // Rule 24: one bare share id, or the viewer URL under the service URL. A `#`
 // fragment is dropped by URL parsing and one trailing slash is ignored.
@@ -26,6 +32,30 @@ export function shareIdFromArgument(argument: string, base: string): string {
   return id;
 }
 
+// Rule 37 and 37a: an optional `--from <kind> <locator>`, or the bare share form.
+// Rule 37c: an unknown kind is a usage error before any request.
+export function continueSource(argument: string): ContinueSource {
+  const tokens = String(argument ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) throw new Error(USAGE);
+  if (tokens[0] !== '--from') {
+    // Rule 24a: the share form takes exactly one argument.
+    if (tokens.length !== 1) throw new Error(USAGE);
+    return { kind: 'share', locator: tokens[0] };
+  }
+  // Rule 37a: exactly three tokens follow the `--from` form.
+  if (tokens.length !== 3) throw new Error(USAGE);
+  const kind = tokens[1];
+  // Rule 37c: reject the unknown kind and send no request.
+  if (kind !== 'share' && kind !== 'url') throw new Error(`Unknown source kind "${kind}". ${USAGE}`);
+  return { kind, locator: tokens[2] };
+}
+
+// Rule 37f: a rejected `url` locator is a usage error.
+function urlLocator(locator: string): string {
+  try { return canonicalLocator(locator); }
+  catch (error: any) { throw new Error(`${error?.message || error}. ${USAGE}`); }
+}
+
 // Rules 31 and 33: only the record text and its role travel. Pi stores an
 // assistant message with provider metadata, so the import uses placeholders.
 function importedMessage(record: any, timestamp: number) {
@@ -38,10 +68,13 @@ function importedMessage(record: any, timestamp: number) {
   };
 }
 
-// Rule 30a: the source share of an imported session, read from its branch.
-function importedFrom(context: ExtensionContext): string | undefined {
+// Rule 30d and 30f: the source of an imported session, read from its branch.
+function importedSource(context: ExtensionContext): { shareUrl?: string; sourceUrl?: string } | undefined {
   for (const entry of context.sessionManager.getBranch() as any[]) {
-    if (entry.type === 'custom' && entry.customType === IMPORT) return entry.data?.shareUrl;
+    if (entry.type === 'custom' && entry.customType === IMPORT) {
+      const data = entry.data ?? {};
+      return { shareUrl: data.shareUrl, sourceUrl: data.sourceUrl };
+    }
   }
   return undefined;
 }
@@ -152,22 +185,16 @@ export default async function (pi: ExtensionAPI) {
     });
     try { await Promise.race([context.waitForIdle(), timedOut]); } finally { clearTimeout(timer); }
   }
-  async function continueFromShare(argument: string, context: ExtensionCommandContext) {
-    const base = server();
-    if (!argument || /\s/.test(argument)) throw new Error(USAGE);
-    const id = shareIdFromArgument(argument, base);
-    if (share?.id === id) throw new Error('This session already publishes that share; /pishare continue needs another share');
-    const read = await readShare(base, id);
-    const records = Array.isArray(read?.records) ? read.records : [];
-    // Rule 28: a share fails whole, so a partial import never looks complete.
-    if (records.length > IMPORT_RECORD_LIMIT) throw new Error(`The share holds ${records.length} records; /pishare continue imports at most ${IMPORT_RECORD_LIMIT}`);
-    // Rule 27b: a record counts when its text holds a non-whitespace character.
-    const imported = records.filter((record: any) => String(record?.text ?? '').trim());
-    if (!imported.length) throw new Error('The share holds no text to import');
-    const shareUrl = `${base}/s/${id}`;
+  // Rule 30d, 31, 32, 33, and 37j to 37l: build the imported session. A share
+  // marker names the share URL, and a non-share marker names the source kind and
+  // the source URL. Every other imported entry copies only the record text.
+  async function replaceWithImport(context: ExtensionCommandContext, plan: {
+    sourceUrl: string; marker: ImportMarker; customType: string; records: any[];
+  }) {
     // Rule 29a: report a missing capability before the session is disturbed.
     if (typeof context.newSession !== 'function') throw new Error('This Pi version cannot start a new session; nothing was imported');
-    if (!await context.ui.confirm('Continue a local session from this share?', `The new Pi session holds only the public text of ${shareUrl}. It replaces this session, which stays in your local history. Nothing is published and no model turn starts.`)) return;
+    if (!await context.ui.confirm('Continue a local session from this source?', `The new Pi session holds only the public text of ${plan.sourceUrl}. It replaces this session, which stays in your local history. Nothing is published and no model turn starts.`)) return;
+    // Rule 25a: wait for an idle agent, but do not wait when it is already idle.
     if (!context.isIdle?.()) await waitForIdle(context);
     // Rule 25b: send what is queued before the session goes away, then stop it.
     try { await flush(); }
@@ -176,7 +203,6 @@ export default async function (pi: ExtensionAPI) {
       try { await stop(); }
       catch { context.ui.notify('Could not stop the current share. The service stores only acknowledged uploads.', 'warning'); }
     }
-    const importedAt = new Date().toISOString();
     // Rules 31 and 33: Pi derives a message id from the role and the message
     // timestamp, so same-role records need distinct, ordered timestamps. The
     // record timestamp is not copied, because rules 31 and 33 forbid that.
@@ -184,22 +210,64 @@ export default async function (pi: ExtensionAPI) {
     let count = 0;
     const result = await context.newSession({
       setup: async (sessionManager: any) => {
-        // Rule 30: the marker is the first branch entry and names the source share.
-        sessionManager.appendCustomEntry(IMPORT, { shareUrl, importedAt });
-        for (let index = 0; index < imported.length; index++) {
-          const record = imported[index];
+        // Rule 30 and 30d: the marker is the first branch entry.
+        sessionManager.appendCustomEntry(IMPORT, plan.marker);
+        for (let index = 0; index < plan.records.length; index++) {
+          const record = plan.records[index];
           const timestamp = firstTimestamp + index + 1;
-          // Rules 32 and 32a: any other kind becomes a text-only custom message.
+          // Rules 32, 32a, 32b, and 37k: any other kind becomes a text-only custom message.
           if (record.kind === 'user' || record.kind === 'assistant') sessionManager.appendMessage(importedMessage(record, timestamp));
-          else sessionManager.appendCustomMessageEntry(shareUrl, String(record.text), true);
+          else sessionManager.appendCustomMessageEntry(plan.customType, String(record.text), true);
           count++;
         }
       },
       withSession: async (replacement: ExtensionContext) => {
-        replacement.ui.notify(`Imported ${count} entries from ${shareUrl}. This session does not publish; run /pishare start to share it.`, 'info');
+        replacement.ui.notify(`Imported ${count} entries from ${plan.sourceUrl}. This session does not publish; run /pishare start to share it.`, 'info');
       },
     });
     if (result?.cancelled) context.ui.notify('A Pi extension cancelled the new session; nothing was imported', 'error');
+  }
+  // Rule 25, 27b, and 28: a source fails whole, so a partial import never looks complete.
+  function importableRecords(records: any[], label: string) {
+    if (records.length > IMPORT_RECORD_LIMIT) throw new Error(`The ${label} holds ${records.length} records; /pishare continue imports at most ${IMPORT_RECORD_LIMIT}`);
+    const imported = records.filter((record: any) => String(record?.text ?? '').trim());
+    if (!imported.length) throw new Error(`The ${label} holds no text to import`);
+    return imported;
+  }
+  async function continueFromShare(locator: string, context: ExtensionCommandContext) {
+    const base = server();
+    if (!locator || /\s/.test(locator)) throw new Error(USAGE);
+    const id = shareIdFromArgument(locator, base);
+    if (share?.id === id) throw new Error('This session already publishes that share; /pishare continue needs another share');
+    const read = await readShare(base, id);
+    const imported = importableRecords(Array.isArray(read?.records) ? read.records : [], 'share');
+    const shareUrl = `${base}/s/${id}`;
+    const importedAt = new Date().toISOString();
+    return replaceWithImport(context, { sourceUrl: shareUrl, marker: { shareUrl, importedAt }, customType: shareUrl, records: imported });
+  }
+  // Rule 37e to 37i: read one snapshot with the `https` source adapter, then apply
+  // the same record checks as the share form. Rule 37f: this kind needs no PI_SHARE_URL.
+  async function continueFromUrl(locator: string, context: ExtensionCommandContext) {
+    const url = urlLocator(locator);
+    let snapshot: any;
+    try { snapshot = await readSnapshot(url); }
+    catch (error: any) {
+      if (error instanceof AdapterError || error instanceof SnapshotError) throw new Error(error.message);
+      throw error;
+    }
+    const imported = importableRecords(snapshot.records, 'snapshot');
+    const importedAt = new Date().toISOString();
+    return replaceWithImport(context, {
+      sourceUrl: snapshot.source.locator,
+      marker: { sourceKind: snapshot.source.kind, sourceUrl: snapshot.source.locator, importedAt },
+      customType: snapshot.source.locator,
+      records: imported,
+    });
+  }
+  // Rule 37: select the source adapter from the kind token before any read.
+  async function continueFrom(argument: string, context: ExtensionCommandContext) {
+    const source = continueSource(argument);
+    return source.kind === 'share' ? continueFromShare(source.locator, context) : continueFromUrl(source.locator, context);
   }
   function put(record: any) { if (record) { pending.set(record.id, record); status(); } }
   function capture(context: ExtensionContext) {
@@ -339,12 +407,12 @@ export default async function (pi: ExtensionAPI) {
   // Pi 1.5 reserves /share for its own command, so this extension answers to
   // /pishare there and to /share on older versions; both take the same actions.
   const shareCommand = {
-    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | continue <share>',
+    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | continue [--from share|url] <locator>',
     handler: async (args, context) => {
       ctx = context;
       const action = args.trim() || 'status';
       try {
-        if (action === 'continue' || action.startsWith('continue ')) return await continueFromShare(action.slice('continue'.length).trim(), context);
+        if (action === 'continue' || action.startsWith('continue ')) return await continueFrom(action.slice('continue'.length).trim(), context);
         if (action === 'drafts on' || action === 'drafts off') {
           if (action === 'drafts off') {
             disableDrafts(); await flush();
@@ -360,11 +428,12 @@ export default async function (pi: ExtensionAPI) {
           return;
         }
         if (action === 'status') {
-          // Rule 30a: an imported session names its source share, and its own
+          // Rules 30a and 30f: an imported session names its source, and its own
           // viewer URL after a later publish.
-          const source = importedFrom(context);
+          const source = importedSource(context);
           const lines: string[] = [];
-          if (source) lines.push(`Source share: ${source}`);
+          if (source?.shareUrl) lines.push(`Source share: ${source.shareUrl}`);
+          else if (source?.sourceUrl) lines.push(`Source: ${source.sourceUrl}`);
           lines.push(share ? `${share.url}\n${live ? 'Live sharing enabled' : 'Live sharing stopped'}; draft sharing ${draftsEnabled ? 'ON — PUBLIC' : 'off'}; ${pending.size} pending updates${lastError ? `\n${lastError}` : ''}` : 'Not shared. Use /pishare start or /pishare upload.');
           return context.ui.notify(lines.join('\n'), 'info');
         }
@@ -380,7 +449,7 @@ export default async function (pi: ExtensionAPI) {
           if (action === 'delete') { share = undefined; pi.appendEntry(STATE, null); }
           status(); context.ui.notify(`Share ${action === 'delete' ? 'deleted' : 'revoked; use /pishare delete to remove stored data'}.`, 'info'); return;
         }
-        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|continue <share>');
+        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|continue [--from share|url] <locator>');
         if (!await context.ui.confirm('Publish current session publicly?', 'The current branch, prompts, model thinking, source code and tool output will be readable by anyone on the internet. There is no automatic secret redaction. System prompts, thinking signatures, images and internal metadata are omitted. Previously published history is retained.')) return;
         if (!share) {
           const key = process.env.PI_SHARE_KEY;

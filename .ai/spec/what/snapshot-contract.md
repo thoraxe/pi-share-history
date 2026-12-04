@@ -117,7 +117,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 - Adapter modules: inside the extension package. A source adapter and a destination adapter apply the same validation rules.
 - Credentials: at most one source credential and one destination credential for each adapter, and no more than one of each for each origin. A static credential comes from extension configuration. The share destination credential is the per-share owner key in the saved owner entry.
 - Share destination: the destination locator is the share id and the credential is the per-share owner key. It applies only to the service origin.
-- File source root: the extension configuration entry `PI_SHARE_FILE_ROOT` holds an absolute directory path. The source root name is the configured value. A file locator is a bare file name under the source root.
+- File source root: the extension configuration entry `PI_SHARE_FILE_ROOT` holds an absolute directory path. The source root name is the configured value. A `file` locator is a bare file name under the source root. The `/share continue` command resolves a publisher path to that name.
 - `file` source read: one read of one regular file, no write, a 21 MiB cap, and UTF-8 JSON.
 - Source locator form: rule 20 and `share-lifecycle.md` rule 24 define `share`. Rule 4e defines `file`. Rule 4g defines `https`. The Jira source ticket defines `jira`.
 - Destination locator form: rule 19 defines `share`. The adapter ticket defines the others.

@@ -98,10 +98,10 @@ The publisher drives every state transition from inside Pi through a command. Th
 ### Import from a local file
 
 39. The `file` kind MUST select the `file` source adapter. The snapshot `source.kind` MUST be `file`. When the snapshot names another kind, `/share continue` MUST report an error that names the received kind. It MUST NOT create a session. [PLANNED: #67]
-39a. For the `file` kind, the locator MUST be a file name in `snapshot-contract.md` rule 4e form. A rejected locator MUST produce a usage error. It MUST NOT create a session. [PLANNED: #67]
+39a. For the `file` kind, the locator MUST name one file. A relative locator MUST resolve against the source root. An absolute locator MUST resolve inside the source root. The extension MUST reject an empty locator, a locator that starts with `~`, or a locator outside the source root. A rejected locator MUST produce a usage error. It MUST NOT create a session. [PLANNED: #67]
 39b. The `file` kind MUST NOT require `PI_SHARE_URL`. [PLANNED: #67]
-39c. For the `file` kind, `/share continue` MUST read one snapshot with the `file` source adapter. The snapshot `source.locator` MUST equal the locator token. A mismatch MUST be an error. It MUST NOT create a session. [PLANNED: #67]
-39d. When `PI_SHARE_FILE_ROOT` is not set or does not name a directory, the `file` kind MUST report an error. It MUST NOT create a session. [PLANNED: #67]
+39c. For the `file` kind, the extension MUST pass the file name of the resolved locator to the `file` source adapter. `/share continue` MUST read one snapshot with that adapter. The snapshot `source.locator` MUST equal that file name. A mismatch MUST be an error. It MUST NOT create a session. [PLANNED: #67]
+39d. When `PI_SHARE_FILE_ROOT` is not set, is not an absolute path, or does not name a directory, the `file` kind MUST report an error. It MUST NOT create a session. [PLANNED: #67]
 39e. An adapter error from the `file` kind MUST become an error. The error MUST name the file name and the failure reason. It MUST NOT create a session. [PLANNED: #67]
 39f. For the `file` kind, `/share continue` MUST apply rule 28 to the snapshot records. The error MUST report the record count and the 2,000-record limit. [PLANNED: #67]
 39g. For the `file` kind, `/share continue` MUST report an error when the snapshot holds no non-empty record text. It MUST NOT create a session. Rule 27b defines a non-empty record. [PLANNED: #67]
@@ -110,8 +110,8 @@ The publisher drives every state transition from inside Pi through a command. Th
 39j. For the `file` kind, each non-empty record with another kind MUST become a text-only custom message. Rule 32 applies. [PLANNED: #67]
 40. Tests MUST use a temporary source root. Tests MUST write snapshot files there. Tests MUST cover a full import, a missing file, an invalid JSON body, an unknown version, an oversized file, and an empty snapshot. [PLANNED: #67]
 40a. Tests MUST assert that the source file is byte-identical after the import. Tests MUST assert that the source root holds no new file. Tests MUST assert that an error creates no session. [PLANNED: #67]
-40b. Tests MUST cover a locator with a directory, an absolute path, a home directory, `.`, and `..`. Tests MUST cover a snapshot `source.locator` that differs from the locator. Tests MUST cover a `source.kind` that is not `file`. Tests MUST assert that a rejected locator creates no session and reads no file. [PLANNED: #67]
-40c. Tests MUST cover an unset `PI_SHARE_FILE_ROOT` and a symbolic link outside the source root. Tests MUST assert that a directory locator reports an error. [PLANNED: #67]
+40b. Tests MUST cover a relative path, an absolute path inside the root, and a path in a subdirectory. Tests MUST cover an absolute path outside the root, an empty locator, and a home directory. Tests MUST assert that a rejected locator creates no session and reads no file. Tests MUST cover a `source.locator` that differs from the file name and a `source.kind` that is not `file`. Tests MUST assert that a subdirectory path sets `source.locator` to the file name. [PLANNED: #67]
+40c. Tests MUST cover an unset `PI_SHARE_FILE_ROOT`, a relative `PI_SHARE_FILE_ROOT`, and a symbolic link outside the source root. Tests MUST assert that a directory locator reports an error. [PLANNED: #67]
 40d. Tests MUST assert that the import marker holds `sourceKind` `file`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. Tests MUST assert that the import does not publish or start an agent turn. [PLANNED: #67]
 40e. Tests MUST assert that the import writes no owner entry. Tests MUST assert that the snapshot `session.id` stays stable across two reads of one file. [PLANNED: #67]
 
@@ -122,7 +122,7 @@ The publisher drives every state transition from inside Pi through a command. Th
 - Saved owner entry fields: `id`, `ownerKey`, `url`, `server`.
 - Import record limit: 2,000 records. It applies to every source kind.
 - `continue` source kinds: `share` (default), `url`, and `file`.
-- `PI_SHARE_FILE_ROOT` — the source root directory for the `file` kind. The snapshot contract defines the locator form and the read rules.
+- `PI_SHARE_FILE_ROOT` — the source root directory for the `file` kind. It MUST be an absolute path. A relative `file` locator resolves against it. The snapshot contract defines the locator form and the read rules.
 - Snapshot HTTPS trust: tests use a committed certificate and key. The test process trusts that certificate. The certificate MUST stay valid for at least 20 years after the commit date. Production accepts only a certificate that verifies.
 - Idle wait: 60 seconds, overridable for tests.
 - New session start: a Pi context capability. Tests supply a fake.
@@ -133,6 +133,7 @@ The publisher drives every state transition from inside Pi through a command. Th
 - Live status expires after 20 seconds without an upload. A stalled publisher appears offline to viewers.
 - Rotating the upload key stops new shares. It does not invalidate existing owner keys.
 - An imported session is a readable transcript. It is not a faithful Pi session fork. It has no system prompt, tool call structure, images, thinking, or thinking signatures.
+- Two files with the same file name under one source root share a `session.id`. `snapshot-contract.md` rule 3f derives the identity from the source root name and the file name. A publisher MUST NOT continue two different files with the same name.
 
 ## Planned Changes
 

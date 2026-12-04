@@ -1,6 +1,6 @@
 # Extension Sync
 
-`extension/index.ts` exports the Pi extension factory. All publishing state lives in closure variables created per Pi session. Module-level code is limited to pure helpers: the version check, the `/share continue` argument parser, the imported message shape, and the import marker reader.
+`extension/index.ts` exports the Pi extension factory. All publishing state lives in closure variables created per Pi session. Module-level code is limited to pure helpers: the version check, the `/share continue` argument parser, and the locator normalizer. It also holds the imported message shape and the import marker reader. `extension/snapshot.mjs` holds snapshot `v1` validation, and `extension/adapters/` holds the source adapters.
 
 ## Module Map
 
@@ -10,10 +10,16 @@
 | default factory | Wires events, commands, timers, and the draft poller. |
 | `server()` | Validates `PI_SHARE_URL` and returns the normalized base URL. |
 | `request()` | JSON `fetch` with Bearer auth, redirect rejection, and a 5 s timeout. |
-| `shareIdFromArgument()` | Maps one `/share continue` argument (share id or viewer URL) to a share id, or throws the usage error. |
+| `shareIdFromArgument()` | Maps one `/share continue` share locator (share id or viewer URL) to a share id, or throws the usage error. |
+| `continueSource()` | Maps the `/share continue` argument to `{kind, locator}`. A bare argument keeps the `share` kind. `--from <kind> <locator>` takes exactly three tokens, and an unknown kind is a usage error. |
+| `urlLocator()` | Applies `canonicalLocator()` and turns a rejection into the usage error. |
+| `continueFrom()`, `continueFromShare()`, `continueFromUrl()` | Select the source adapter from the kind token, read the source, and check the records before any change. |
+| `importableRecords()`, `replaceWithImport()` | Apply the 2,000-record and non-empty-text checks, then confirm, wait for idle, flush, stop, and replace the session. |
 | `readShare()` | Public `GET /api/shares/<id>` with no credentials, redirect rejection, and a 5 s timeout. |
+| `extension/snapshot.mjs` | Snapshot `v1`: media type, version, top-level and nested fields, `limits`, the record allowlist, the 128 KiB record cap, and the canonical `https` locator. |
+| `extension/adapters/https-source.mjs` | The `https` source adapter: one credential-free `GET`, the snapshot `Accept` header, HTTPS on every origin, a 5 s timeout, a 21 MiB read cap, and one validated snapshot or one adapter error. |
 | `waitForIdle()`, `continueFromShare()` | Idle wait with a 60 s timeout, then flush, stop, and the import. |
-| `importedMessage()`, `importedFrom()` | Message shape for one imported record, and the source share URL read from the import marker. |
+| `importedMessage()`, `importedSource()` | Message shape for one imported record, and the source URL or share URL read from the import marker. |
 | `capture()` | Walks `sessionManager.getBranch()` and queues message/summary records, plus a `tool` record synthesized from each assistant `toolCall` block and its `toolResult`. |
 | `extension/records.mjs` | Maps a thinking block to the record's `thinking` field. It adds no thinking text to `text` and drops thinking signatures. |
 | `flush()` | Uploads queued records/drafts in bounded batches, serialized by `sending`. |
@@ -30,10 +36,10 @@
 6. The 1.5 s interval re-enters `flush()`. The `sending` promise makes concurrent calls join the in-flight request.
 7. `stop()` disables drafts, clears the timer, flushes, then posts `/stop`.
 8. `session_shutdown` runs `stop()`, warns on failure, and clears the status bar.
-9. `/share continue` validates the argument and `PI_SHARE_URL`, rejects a self-import, then reads the share with `readShare()`. It checks the 2,000-record limit and the non-empty `text` count before any change.
+9. `/share continue` reads the argument into `{kind, locator}`. The `share` kind validates `PI_SHARE_URL`, rejects a self-import, then reads the share with `readShare()`. The `url` kind needs no service URL. It canonicalizes the locator and reads one snapshot with the `https` source adapter.
 10. After confirmation it waits for an idle agent when `context.isIdle()` is false, flushes and stops the current share, and replaces the session with `context.newSession()`.
-11. The `setup` hook appends the import marker, then one entry per non-empty record in `records` order. It starts no agent turn.
-12. `status` reads the import marker from the branch, so an imported session shows the source share URL and, after a later publish, the current viewer URL.
+11. The `setup` hook appends the import marker, then one entry per non-empty record in `records` order. It starts no agent turn. A share marker holds `{shareUrl, importedAt}`. Any other source marker holds `{sourceKind, sourceUrl, importedAt}` and no `shareUrl`.
+12. `status` reads the import marker from the branch. An imported session shows `Source share:` or `Source:`. After a later publish it also shows the current viewer URL.
 
 ## Key Abstractions
 
@@ -44,8 +50,9 @@
 - **Submissions are ordered.** `submittedText` suppresses re-publishing a buffer that has been sent but not cleared. It resets once the editor text changes.
 - **Timers are unref'd** so they do not keep the Pi process alive.
 - **Owner state is a Pi custom entry,** written with `pi.appendEntry(STATE, …)` and recovered from the branch, never from env.
-- **The import marker is a Pi custom entry** of type `pi-share-history-import-v1` with `{shareUrl, importedAt}`. It is written through the new session's `SessionManager.appendCustomEntry()`, so `pi.appendEntry` does not see it and `session_start` of the replacement runs before it exists. `status` therefore reads the marker from the branch instead of from closure state.
-- **Imported entries copy only the record `text`.** User and assistant records become messages with the same role; every other kind becomes a text-only custom message whose `customType` is the canonical share URL. The import writes fixed provider placeholders into an assistant message, because Pi stores provider metadata with that role.
+- **The import marker is a Pi custom entry** of type `pi-share-history-import-v1` with `{shareUrl, importedAt}` for a share source, or `{sourceKind, sourceUrl, importedAt}` for another source. It is written through the new session's `SessionManager.appendCustomEntry()`, so `pi.appendEntry` does not see it and `session_start` of the replacement runs before it exists. `status` therefore reads the marker from the branch instead of from closure state.
+- **Imported entries copy only the record `text`.** User and assistant records become messages with the same role. Every other kind becomes a text-only custom message. Its `customType` is the source URL, which is the canonical share URL for a share source.
+- **The `https` source adapter uses `node:https`, not `fetch`.** A per-request `ca` option and the `__testTrust` seam let the tests trust the committed fixture certificate. Production passes neither, so the default trust store applies. The adapter reads with a byte cap and aborts after 5 s, so a slow or large origin fails whole. It canonicalizes its own locator, so an error names no credential, query string, or fragment. The import writes fixed provider placeholders into an assistant message, because Pi stores provider metadata with that role.
 - **The import never publishes.** It writes no owner entry and calls no `/records`. `capture()` walks messages, compaction, and branch summaries only, so a later `start` or `upload` in an imported session uploads no import marker.
 
 ## Integration Points
@@ -55,6 +62,8 @@
 | Extension | `@earendil-works/pi-coding-agent` | Extension factory, typed events, `ExtensionContext.ui` (notify, confirm, status, editor text), `sessionManager`, `appendEntry`. |
 | Extension | `@earendil-works/pi-coding-agent` | `ExtensionCommandContext.isIdle`, `waitForIdle`, and `newSession({ setup })` for `/share continue`. The `setup` hook receives the replacement session's `SessionManager` (`appendCustomEntry`, `appendMessage`, `appendCustomMessageEntry`). |
 | Extension | `extension/records.mjs` | Pure mapping functions with no Pi imports. |
+| Extension | `extension/snapshot.mjs`, `extension/adapters/https-source.mjs` | Snapshot `v1` validation and the `https` source adapter. Both are plain modules with no Pi imports. |
+| Extension | Source origin | One credential-free `GET` with the snapshot `Accept` header. No redirect and no credential. |
 | Extension | Service | `fetch` to `/api/shares`, `/records`, `/draft`, `/stop`, `/revoke` and `DELETE`. |
 
 ## Implementation Notes

@@ -1,14 +1,51 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { createServer as createHttpsServer } from 'node:https';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import extension, { piHasBuiltInShare, shareIdFromArgument } from '../extension/index.ts';
+import { fileURLToPath } from 'node:url';
+import extension, { continueSource, piHasBuiltInShare, shareIdFromArgument } from '../extension/index.ts';
 import { messageRecord, toolRecord } from '../extension/records.mjs';
+import { __testTrust } from '../extension/adapters/https-source.mjs';
 import { createService } from '../server/index.mjs';
 
 const suffix = '\n[truncated by pi-share-history]';
+const SNAPSHOT_TYPE = 'application/vnd.pi-share.snapshot.v1+json';
+// Rule 38b: the test process trusts the committed certificate of the local HTTPS
+// endpoint. Production uses the default trust store, so only a verified
+// certificate is accepted.
+const tlsDir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
+__testTrust.ca = readFileSync(join(tlsDir, 'ca.pem'), 'utf8');
+const tlsOptions = { cert: readFileSync(join(tlsDir, 'server.pem')), key: readFileSync(join(tlsDir, 'server-key.pem')) };
+
+// A snapshot v1 with the given records. Each test changes only what it exercises.
+function snapshotFor(locator, records, overrides = {}) {
+  return {
+    version: 1,
+    session: { id: 'snapshot-session', title: 'Snapshot session' },
+    source: { kind: 'https', locator, retrievedAt: '2026-12-03T10:00:00.000Z' },
+    created: '2026-12-03T09:00:00.000Z',
+    updated: '2026-12-03T09:30:00.000Z',
+    records,
+    limits: { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 },
+    ...overrides,
+  };
+}
+
+// Starts a local HTTPS endpoint for the `url` kind. Rule 38: tests never use a
+// public URL. `handler` gets the request and a JSON reply helper.
+async function serveSnapshot(handler) {
+  const seen = [];
+  const server = createHttpsServer(tlsOptions, (req, res) => {
+    seen.push({ method: req.method, url: req.url, headers: req.headers });
+    handler(req, res, { seen, json: (body, type = SNAPSHOT_TYPE, status = 200) => { res.writeHead(status, { 'Content-Type': type }); res.end(JSON.stringify(body)); } });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const locator = `https://127.0.0.1:${server.address().port}/snapshot.json`;
+  return { locator, seen, close: () => new Promise(resolve => server.close(resolve)) };
+}
 const IMPORT = 'pi-share-history-import-v1';
 const OWNER = 'pi-share-history-owner-v1';
 
@@ -337,7 +374,7 @@ test('continue accepts one share id or the viewer URL under the service URL (24,
     id.slice(0, 31),
     'not a share',
     '',
-  ]) assert.throws(() => shareIdFromArgument(argument, base), /Usage: continue <share id or viewer URL>/, argument);
+  ]) assert.throws(() => shareIdFromArgument(argument, base), /Usage: continue \[--from share\|url\]/, argument);
 });
 
 test('continue imports a share as a local session with the marker, roles, order, and text only (24, 26, 29-34, 35)', async () => {
@@ -461,7 +498,7 @@ test('continue rejects a bad argument, a foreign origin, a missing service URL, 
     ]) {
       await command(action);
       assert.equal(current().notifications.at(-1).level, 'error', action);
-      assert.match(current().notifications.at(-1).text, /Usage: continue <share id or viewer URL>/, action);
+      assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\]/, action);
     }
     assert.equal(sessions.length, 1);
 
@@ -726,4 +763,214 @@ test('continue reports a network or service read failure and creates no session 
     assert.equal(sessions.length, 1);
     assert.deepEqual(current().entries, []);
   });
+});
+
+test('the continue grammar takes an explicit source kind before any request (37, 37a-37d, 37j)', () => {
+  // Rule 37b: the bare form keeps the share kind and the whole argument.
+  assert.deepEqual(continueSource('abc'), { kind: 'share', locator: 'abc' });
+  assert.deepEqual(continueSource('  https://example.test/s/abc  '), { kind: 'share', locator: 'https://example.test/s/abc' });
+  // Rule 37: the explicit form names the kind.
+  assert.deepEqual(continueSource('--from share abc'), { kind: 'share', locator: 'abc' });
+  assert.deepEqual(continueSource('--from url https://example.test/a.json'), { kind: 'url', locator: 'https://example.test/a.json' });
+  // Rule 37a: any other token count is a usage error.
+  for (const argument of ['', '   ', '--from', '--from url', '--from url a b', 'a b']) {
+    assert.throws(() => continueSource(argument), /Usage: continue \[--from share\|url\]/, argument);
+  }
+  // Rule 37c: an unknown kind is a usage error that names the kind.
+  assert.throws(() => continueSource('--from jira https://example.test/a.json'), /Unknown source kind "jira"/);
+});
+
+test('continue --from share <id> imports the same session as the bare form (37d)', async () => {
+  await withExtensionSession([], async ({ base, key, command, current, sessions }) => {
+    const source = await publishShare(base, key, [{ id: 'r1', kind: 'user', timestamp: 1, text: 'Prompt' }]);
+    await command(`continue --from share ${source.id}`);
+    assert.equal(sessions.length, 2);
+    assert.equal(current().entries[0].data.shareUrl, `${base}/s/${source.id}`);
+    assert.equal(current().entries[0].data.sourceUrl, undefined);
+  });
+});
+
+test('continue --from url imports a snapshot with the source marker, roles, order, and text only (30d, 30e, 32b, 37e-37l)', async () => {
+  const records = [
+    { id: 'r1', kind: 'user', timestamp: 1, text: 'First prompt' },
+    { id: 'r2', kind: 'assistant', timestamp: 2, text: 'First answer' },
+    { id: 'r3', kind: 'tool', timestamp: 3, text: '{"command":"ls"}' },
+    { id: 'r4', kind: 'user', timestamp: 4, text: '   ' },
+    { id: 'r5', kind: 'assistant', timestamp: 5, text: 'Second answer' },
+  ];
+  const endpoint = await serveSnapshot((req, res, reply) => reply.json(snapshotFor(endpoint.locator, records)));
+  try {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      await command(`continue --from url ${endpoint.locator}`);
+      assert.equal(sessions.length, 2, 'the import replaces the session once');
+      const branch = current().entries;
+      // Rules 30d and 30e: the marker is first, names the kind and the source URL, and holds no shareUrl.
+      assert.equal(branch[0].type, 'custom');
+      assert.equal(branch[0].customType, IMPORT);
+      assert.equal(branch[0].data.sourceKind, 'https');
+      assert.equal(branch[0].data.sourceUrl, endpoint.locator);
+      assert.equal(branch[0].data.shareUrl, undefined);
+      assert.match(branch[0].data.importedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      assert.equal(new Date(branch[0].data.importedAt).toISOString(), branch[0].data.importedAt);
+      // Rules 37k and 37l: roles kept in order, other kinds text-only, empty text skipped.
+      const imported = branch.slice(1);
+      assert.deepEqual(imported.map(entry => entry.type), ['message', 'message', 'custom_message', 'message']);
+      assert.deepEqual(imported.map(entry => entry.type === 'message' ? entry.message.content[0].text : entry.content), [
+        'First prompt', 'First answer', '{"command":"ls"}', 'Second answer',
+      ]);
+      // Rule 32b: every custom message carries the source URL.
+      assert.equal(imported[2].customType, endpoint.locator);
+      // Rule 38a: the request holds no credential and the snapshot media type.
+      assert.equal(endpoint.seen.length, 1);
+      assert.equal(endpoint.seen[0].headers.accept, SNAPSHOT_TYPE);
+      assert.equal(endpoint.seen[0].headers.authorization, undefined);
+      // Rules 33b and 34: no agent turn, no publish, no owner entry.
+      assert.deepEqual(current().sent, []);
+      assert.equal(branch.some(entry => entry.customType === OWNER), false);
+      // Rules 25a and 30f: no idle wait, and status names the source URL.
+      assert.equal(sessions[0].waited, false);
+      await command('status');
+      assert.ok(current().notifications.at(-1).text.includes('Source: ' + endpoint.locator));
+      assert.equal(current().notifications.at(-1).text.includes('Source share:'), false);
+    });
+  } finally { await endpoint.close(); }
+});
+
+test('continue --from url reports each snapshot failure and creates no session (37f, 37g, 38, 38c)', async () => {
+  const records = [{ id: 'r1', kind: 'user', timestamp: 1, text: 'Prompt' }];
+  const endpoint = await serveSnapshot((req, res, reply) => {
+    const step = endpoint.seen.length;
+    if (step === 1) return reply.json({ error: 'no' }, 'application/json', 404);
+    if (step === 2) return reply.json(snapshotFor(endpoint.locator, records), 'application/json');
+    if (step === 3) return reply.json(snapshotFor(endpoint.locator, records, { version: 7 }));
+    if (step === 4) { res.writeHead(302, { Location: 'https://elsewhere.test/a.json' }); res.end(); return; }
+    if (step === 5) return reply.json(snapshotFor(endpoint.locator, records, { source: { kind: 'jira', locator: endpoint.locator, retrievedAt: '2026-12-03T10:00:00.000Z' } }));
+    if (step === 6) return reply.json(snapshotFor('https://elsewhere.test/a.json', records));
+    if (step === 7) return reply.json(snapshotFor(endpoint.locator, records, { records: [{ id: 'r1', kind: 'user', timestamp: 1, text: 'x', signature: 's' }] }));
+    return reply.json(snapshotFor(endpoint.locator, records, { records: [] }));
+  });
+  try {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      const cases = [
+        /response status is 404/,
+        /media type is application\/json/,
+        /version is 7.*supports version 1/,
+        /response status is 302/,
+        /source kind is "jira"/,
+        /source locator "https:\/\/elsewhere\.test\/a\.json" differs/,
+        /field "signature"/,
+        /holds no text to import/,
+      ];
+      for (const pattern of cases) {
+        await command(`continue --from url ${endpoint.locator}`);
+        assert.equal(current().notifications.at(-1).level, 'error', String(pattern));
+        assert.match(current().notifications.at(-1).text, pattern);
+        assert.equal(sessions.length, 1, 'no session for an error');
+        assert.deepEqual(current().entries, []);
+      }
+    });
+  } finally { await endpoint.close(); }
+});
+
+test('continue --from url rejects a bad locator with a usage error and sends no request (4g, 37f, 38a)', async () => {
+  const endpoint = await serveSnapshot((req, res, reply) => reply.json(snapshotFor(endpoint.locator, [])));
+  try {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      const port = new URL(endpoint.locator).port;
+      for (const locator of [
+        `http://127.0.0.1:${port}/snapshot.json`,
+        `${endpoint.locator}?token=secret`,
+        `${endpoint.locator}#part`,
+        `https://user:key@127.0.0.1:${port}/snapshot.json`,
+        'not-a-url',
+      ]) {
+        await command(`continue --from url ${locator}`);
+        assert.equal(current().notifications.at(-1).level, 'error', locator);
+        assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\]/, locator);
+        assert.equal(sessions.length, 1, locator);
+      }
+      // Rule 38a: a rejected locator sends no request and holds no credential.
+      assert.equal(endpoint.seen.length, 0);
+    });
+  } finally { await endpoint.close(); }
+});
+
+test('continue rejects an unknown kind and a bad token count without a request (37a, 37c)', async () => {
+  const endpoint = await serveSnapshot((req, res, reply) => reply.json(snapshotFor(endpoint.locator, [])));
+  try {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      for (const action of [`continue --from jira ${endpoint.locator}`, 'continue --from url', `continue --from url ${endpoint.locator} extra`]) {
+        await command(action);
+        assert.equal(current().notifications.at(-1).level, 'error', action);
+        assert.match(current().notifications.at(-1).text, /Usage: continue/, action);
+        assert.equal(sessions.length, 1, action);
+      }
+      assert.equal(endpoint.seen.length, 0);
+    });
+  } finally { await endpoint.close(); }
+});
+
+test('continue --from url needs no PI_SHARE_URL and the share form still does (24c, 37f)', async () => {
+  const endpoint = await serveSnapshot((req, res, reply) => reply.json(snapshotFor(endpoint.locator, [
+    { id: 'r1', kind: 'user', timestamp: 1, text: 'Prompt from a snapshot' },
+  ])));
+  const previous = process.env.PI_SHARE_URL;
+  try {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      delete process.env.PI_SHARE_URL;
+      // Rule 37f: the `url` kind does not require the service URL.
+      await command(`continue --from url ${endpoint.locator}`);
+      assert.equal(sessions.length, 2);
+      assert.equal(current().entries[0].data.sourceUrl, endpoint.locator);
+      assert.equal(current().entries[0].data.shareUrl, undefined);
+      assert.equal(endpoint.seen.length, 1);
+    });
+  } finally {
+    if (previous === undefined) delete process.env.PI_SHARE_URL; else process.env.PI_SHARE_URL = previous;
+    await endpoint.close();
+  }
+});
+
+test('a later publish in a snapshot-imported session uploads no marker and keeps the source URL (30c, 30f, 34b, 38e)', async () => {
+  const endpoint = await serveSnapshot((req, res, reply) => reply.json(snapshotFor(endpoint.locator, [
+    { id: 'r1', kind: 'user', timestamp: 1, text: 'First prompt' },
+    { id: 'r2', kind: 'assistant', timestamp: 2, text: 'First answer' },
+  ])));
+  try {
+    await withExtensionSession([], async ({ base, current, command }) => {
+      await command(`continue --from url ${endpoint.locator}`);
+      // Rule 30f: status names the source URL, and no share exists yet.
+      await command('status');
+      assert.ok(current().notifications.at(-1).text.includes(`Source: ${endpoint.locator}`));
+      assert.match(current().notifications.at(-1).text, /Not shared/);
+
+      // Rule 34b: a later upload creates a new share with its own owner key.
+      await command('upload');
+      const owner = current().entries.find(entry => entry.customType === OWNER).data;
+      const published = await fetch(`${base}/api/shares/${owner.id}`).then(response => response.json());
+      // Rule 30c and 38e: the uploaded records hold no import marker.
+      assert.equal(JSON.stringify(published.records).includes(IMPORT), false);
+      assert.deepEqual(published.records.map(record => record.kind), ['user', 'assistant']);
+
+      // Rule 30f: status names both the source URL and the viewer URL.
+      await command('status');
+      assert.ok(current().notifications.at(-1).text.includes(`Source: ${endpoint.locator}`));
+      assert.ok(current().notifications.at(-1).text.includes(owner.url));
+    });
+  } finally { await endpoint.close(); }
+});
+
+test('continue --from url reports a snapshot over the 2,000-record import limit (37h)', async () => {
+  const records = Array.from({ length: 2001 }, (_, index) => ({ id: `r${index}`, kind: 'user', timestamp: index, text: `line ${index}` }));
+  const endpoint = await serveSnapshot((req, res, reply) => reply.json(snapshotFor(endpoint.locator, records)));
+  try {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      await command(`continue --from url ${endpoint.locator}`);
+      assert.equal(current().notifications.at(-1).level, 'error');
+      assert.match(current().notifications.at(-1).text, /holds 2001 records/);
+      assert.match(current().notifications.at(-1).text, /2000/);
+      assert.equal(sessions.length, 1, 'no session over the record limit');
+      assert.deepEqual(current().entries, []);
+    });
+  } finally { await endpoint.close(); }
 });

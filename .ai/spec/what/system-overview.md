@@ -15,7 +15,7 @@ Pi share history has two parts: a Pi extension that captures and uploads session
 
 ### Component inventory
 
-7. The extension (`extension/`) registers share commands in Pi, captures session records, and uploads them in batches.
+7. The extension (`extension/`) registers share commands in Pi, captures session records, and uploads them in batches. It also starts a local session from a share or from an HTTPS snapshot source.
 8. The service (`server/`) validates configuration, owns the SQLite database, exposes the HTTP API, and fans out live invalidations over SSE.
 9. The browser client (`web/`) renders the directory and transcripts, follows live updates, and applies presentation-only Markdown and theme choices.
 

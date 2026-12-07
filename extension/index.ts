@@ -1,12 +1,14 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { basename } from 'node:path';
+import { statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { messageRecord, toolRecord } from './records.mjs';
 import { SnapshotError, canonicalLocator } from './snapshot.mjs';
 import { AdapterError, readSnapshot } from './adapters/https-source.mjs';
+import { AdapterError as FileAdapterError, readSnapshot as readFileSnapshot } from './adapters/file-source.mjs';
 
 type Share = { id: string; ownerKey: string; url: string; server: string };
 // Rule 37: the source selection that `/share continue` accepts.
-type ContinueSource = { kind: 'share' | 'url'; locator: string };
+type ContinueSource = { kind: 'share' | 'url' | 'file'; locator: string };
 // Rule 30d: a non-share import marker names the source kind and the source URL.
 type ImportMarker = { shareUrl: string; importedAt: string } | { sourceKind: string; sourceUrl: string; importedAt: string };
 const STATE = 'pi-share-history-owner-v1';
@@ -14,7 +16,8 @@ const IMPORT = 'pi-share-history-import-v1';
 const SHARE_ID = /^[A-Za-z0-9_-]{32}$/;
 const IMPORT_RECORD_LIMIT = 2000;
 const IDLE_TIMEOUT_MS = 60000;
-const USAGE = 'Usage: continue [--from share|url] <share id, viewer URL, or HTTPS snapshot URL>';
+const USAGE = 'Usage: continue [--from share|url|file] <share id, viewer URL, HTTPS snapshot URL, or local snapshot file>';
+const FILE_KIND = 'file';
 
 // Rule 24: one bare share id, or the viewer URL under the service URL. A `#`
 // fragment is dropped by URL parsing and one trailing slash is ignored.
@@ -32,15 +35,23 @@ export function shareIdFromArgument(argument: string, base: string): string {
   return id;
 }
 
-// Rule 37 and 37a: an optional `--from <kind> <locator>`, or the bare share form.
-// Rule 37c: an unknown kind is a usage error before any request.
+// Rule 37, 37a, and 39k: an optional `--from <kind> <locator>`, or the bare share
+// form. Rule 37c: an unknown kind is a usage error before any request.
 export function continueSource(argument: string): ContinueSource {
-  const tokens = String(argument ?? '').trim().split(/\s+/).filter(Boolean);
+  const text = String(argument ?? '').trim();
+  const tokens = text.split(/\s+/).filter(Boolean);
   if (!tokens.length) throw new Error(USAGE);
   if (tokens[0] !== '--from') {
     // Rule 24a: the share form takes exactly one argument.
     if (tokens.length !== 1) throw new Error(USAGE);
     return { kind: 'share', locator: tokens[0] };
+  }
+  // Rule 39k: the `file` kind reads the locator as the remainder of the argument,
+  // so a path may hold a space. Rule 39a: an empty locator is a usage error.
+  if (tokens[1] === FILE_KIND) {
+    const locator = text.slice(text.indexOf(FILE_KIND) + FILE_KIND.length).trim();
+    if (!locator) throw new Error(USAGE);
+    return { kind: FILE_KIND, locator };
   }
   // Rule 37a: exactly three tokens follow the `--from` form.
   if (tokens.length !== 3) throw new Error(USAGE);
@@ -48,6 +59,32 @@ export function continueSource(argument: string): ContinueSource {
   // Rule 37c: reject the unknown kind and send no request.
   if (kind !== 'share' && kind !== 'url') throw new Error(`Unknown source kind "${kind}". ${USAGE}`);
   return { kind, locator: tokens[2] };
+}
+
+// Rule 39d: the source root must be an absolute path to a directory.
+function fileRoot(): string {
+  const configured = process.env.PI_SHARE_FILE_ROOT;
+  if (!configured) throw new Error('Set PI_SHARE_FILE_ROOT to the absolute directory that holds the snapshot files');
+  if (!isAbsolute(configured)) throw new Error('PI_SHARE_FILE_ROOT must be an absolute path');
+  let info;
+  try { info = statSync(configured); }
+  catch { throw new Error(`PI_SHARE_FILE_ROOT is not a readable directory: ${configured}`); }
+  if (!info.isDirectory()) throw new Error(`PI_SHARE_FILE_ROOT is not a directory: ${configured}`);
+  return resolve(configured);
+}
+
+const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+
+// Rules 39a and 39c: resolve the publisher path to the bare file name under the
+// source root. A path outside the root, an empty path, and a home directory are
+// usage errors before any read.
+function fileNameOf(root: string, locator: string): string {
+  if (!locator || locator.startsWith('~')) throw new Error(`A file locator must name one file under ${root}. ${USAGE}`);
+  const resolved = resolve(root, locator);
+  if (!samePath(dirname(resolved), root)) throw new Error(`The file locator must name a file directly under ${root}. ${USAGE}`);
+  const name = basename(resolved);
+  if (!name) throw new Error(USAGE);
+  return name;
 }
 
 // Rule 37f: a rejected `url` locator is a usage error.
@@ -234,6 +271,29 @@ export default async function (pi: ExtensionAPI) {
     if (!imported.length) throw new Error(`The ${label} holds no text to import`);
     return imported;
   }
+  // Rules 39, 39c, 39e, and 39f: read one snapshot file, then apply the record
+  // checks. Rule 39b: this kind needs no PI_SHARE_URL. The adapter keeps the
+  // source fields, so a saved snapshot keeps its origin.
+  async function continueFromFile(locator: string, context: ExtensionCommandContext) {
+    const root = fileRoot();
+    const name = fileNameOf(root, locator);
+    let snapshot: any;
+    try { snapshot = await readFileSnapshot(name, { root }); }
+    catch (error: any) {
+      if (error instanceof FileAdapterError || error instanceof SnapshotError) throw new Error(error.message);
+      throw error;
+    }
+    // Rule 39: the `file` kind needs the canonical share URL, so a share snapshot is an error.
+    if (snapshot.source.kind === 'share') throw new Error(`The snapshot source kind is "share"; /pishare continue --from file accepts a saved snapshot that is not a share`);
+    const imported = importableRecords(snapshot.records, 'snapshot');
+    const importedAt = new Date().toISOString();
+    return replaceWithImport(context, {
+      sourceUrl: snapshot.source.locator,
+      marker: { sourceKind: snapshot.source.kind, sourceUrl: snapshot.source.locator, importedAt },
+      customType: snapshot.source.locator,
+      records: imported,
+    });
+  }
   async function continueFromShare(locator: string, context: ExtensionCommandContext) {
     const base = server();
     if (!locator || /\s/.test(locator)) throw new Error(USAGE);
@@ -267,7 +327,9 @@ export default async function (pi: ExtensionAPI) {
   // Rule 37: select the source adapter from the kind token before any read.
   async function continueFrom(argument: string, context: ExtensionCommandContext) {
     const source = continueSource(argument);
-    return source.kind === 'share' ? continueFromShare(source.locator, context) : continueFromUrl(source.locator, context);
+    if (source.kind === 'share') return continueFromShare(source.locator, context);
+    if (source.kind === 'file') return continueFromFile(source.locator, context);
+    return continueFromUrl(source.locator, context);
   }
   function put(record: any) { if (record) { pending.set(record.id, record); status(); } }
   function capture(context: ExtensionContext) {
@@ -407,7 +469,7 @@ export default async function (pi: ExtensionAPI) {
   // Pi 1.5 reserves /share for its own command, so this extension answers to
   // /pishare there and to /share on older versions; both take the same actions.
   const shareCommand = {
-    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | continue [--from share|url] <locator>',
+    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | continue [--from share|url|file] <locator>',
     handler: async (args, context) => {
       ctx = context;
       const action = args.trim() || 'status';
@@ -449,7 +511,7 @@ export default async function (pi: ExtensionAPI) {
           if (action === 'delete') { share = undefined; pi.appendEntry(STATE, null); }
           status(); context.ui.notify(`Share ${action === 'delete' ? 'deleted' : 'revoked; use /pishare delete to remove stored data'}.`, 'info'); return;
         }
-        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|continue [--from share|url] <locator>');
+        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|continue [--from share|url|file] <locator>');
         if (!await context.ui.confirm('Publish current session publicly?', 'The current branch, prompts, model thinking, source code and tool output will be readable by anyone on the internet. There is no automatic secret redaction. System prompts, thinking signatures, images and internal metadata are omitted. Previously published history is retained.')) return;
         if (!share) {
           const key = process.env.PI_SHARE_KEY;

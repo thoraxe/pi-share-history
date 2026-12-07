@@ -11,13 +11,15 @@
 | `server()` | Validates `PI_SHARE_URL` and returns the normalized base URL. |
 | `request()` | JSON `fetch` with Bearer auth, redirect rejection, and a 5 s timeout. |
 | `shareIdFromArgument()` | Maps one `/share continue` share locator (share id or viewer URL) to a share id, or throws the usage error. |
-| `continueSource()` | Maps the `/share continue` argument to `{kind, locator}`. A bare argument keeps the `share` kind. `--from <kind> <locator>` takes exactly three tokens, and an unknown kind is a usage error. |
+| `continueSource()` | Maps the `/share continue` argument to `{kind, locator}`. A bare argument keeps the `share` kind. `--from <kind> <locator>` takes exactly three tokens, and an unknown kind is a usage error. Rule 39k: `--from file` takes the rest of the argument as one locator, so a path may hold a space. |
 | `urlLocator()` | Applies `canonicalLocator()` and turns a rejection into the usage error. |
-| `continueFrom()`, `continueFromShare()`, `continueFromUrl()` | Select the source adapter from the kind token, read the source, and check the records before any change. |
+| `fileRoot()`, `fileNameOf()` | Validate `PI_SHARE_FILE_ROOT` as an absolute directory (rule 39d), then resolve a publisher path to the bare file name directly under the root (rule 39a). A path outside the root is a usage error. |
+| `continueFrom()`, `continueFromShare()`, `continueFromUrl()`, `continueFromFile()` | Select the source adapter from the kind token, read the source, and check the records before any change. |
 | `importableRecords()`, `replaceWithImport()` | Apply the 2,000-record and non-empty-text checks, then confirm, wait for idle, flush, stop, and replace the session. |
 | `readShare()` | Public `GET /api/shares/<id>` with no credentials, redirect rejection, and a 5 s timeout. |
 | `extension/snapshot.mjs` | Snapshot `v1`: media type, version, top-level and nested fields, `limits`, the record allowlist, the 128 KiB record cap, and the canonical `https` locator. |
 | `extension/adapters/https-source.mjs` | The `https` source adapter: one credential-free `GET`, the snapshot `Accept` header, HTTPS on every origin, a 5 s timeout, a 21 MiB read cap, and one validated snapshot or one adapter error. |
+| `extension/adapters/file-source.mjs` | The `file` source adapter: one read-only open of one regular file under the source root, symlink resolution with a root check, a 21 MiB cap, strict UTF-8 JSON parsing, the known-kind check, and one validated snapshot or one adapter error. |
 | `waitForIdle()`, `continueFromShare()` | Idle wait with a 60 s timeout, then flush, stop, and the import. |
 | `importedMessage()`, `importedSource()` | Message shape for one imported record, and the source URL or share URL read from the import marker. |
 | `capture()` | Walks `sessionManager.getBranch()` and queues message/summary records, plus a `tool` record synthesized from each assistant `toolCall` block and its `toolResult`. |
@@ -36,7 +38,7 @@
 6. The 1.5 s interval re-enters `flush()`. The `sending` promise makes concurrent calls join the in-flight request.
 7. `stop()` disables drafts, clears the timer, flushes, then posts `/stop`.
 8. `session_shutdown` runs `stop()`, warns on failure, and clears the status bar.
-9. `/share continue` reads the argument into `{kind, locator}`. The `share` kind validates `PI_SHARE_URL`, rejects a self-import, then reads the share with `readShare()`. The `url` kind needs no service URL. It canonicalizes the locator and reads one snapshot with the `https` source adapter.
+9. `/share continue` reads the argument into `{kind, locator}`. The `share` kind validates `PI_SHARE_URL`, rejects a self-import, then reads the share with `readShare()`. The `url` kind needs no service URL. It canonicalizes the locator and reads one snapshot with the `https` source adapter. The `file` kind needs no service URL. It validates `PI_SHARE_FILE_ROOT`, resolves the locator to a bare file name, and reads one snapshot with the `file` source adapter.
 10. After confirmation it waits for an idle agent when `context.isIdle()` is false, flushes and stops the current share, and replaces the session with `context.newSession()`.
 11. The `setup` hook appends the import marker, then one entry per non-empty record in `records` order. It starts no agent turn. A share marker holds `{shareUrl, importedAt}`. Any other source marker holds `{sourceKind, sourceUrl, importedAt}` and no `shareUrl`.
 12. `status` reads the import marker from the branch. An imported session shows `Source share:` or `Source:`. After a later publish it also shows the current viewer URL.
@@ -53,6 +55,7 @@
 - **The import marker is a Pi custom entry** of type `pi-share-history-import-v1` with `{shareUrl, importedAt}` for a share source, or `{sourceKind, sourceUrl, importedAt}` for another source. It is written through the new session's `SessionManager.appendCustomEntry()`, so `pi.appendEntry` does not see it and `session_start` of the replacement runs before it exists. `status` therefore reads the marker from the branch instead of from closure state.
 - **Imported entries copy only the record `text`.** User and assistant records become messages with the same role. Every other kind becomes a text-only custom message. Its `customType` is the source URL, which is the canonical share URL for a share source.
 - **The `https` source adapter uses `node:https`, not `fetch`.** A per-request `ca` option and the `__testTrust` seam let the tests trust the committed fixture certificate. Production passes neither, so the default trust store applies. The adapter reads with a byte cap and aborts after 5 s, so a slow or large origin fails whole. It canonicalizes its own locator, so an error names no credential, query string, or fragment. The import writes fixed provider placeholders into an assistant message, because Pi stores provider metadata with that role.
+- **The `file` source adapter reads one file and writes nothing.** It rejects a locator that is not a bare file name, resolves the symbolic link, and checks the target against the real source root. It opens the file read only and reads in chunks with a byte cap, so an oversize file fails whole. A strict `TextDecoder` rejects a file that is not UTF-8. Any known `v1` kind is accepted and its `source` fields stay unchanged, so a saved `https` snapshot keeps its origin. A `file` snapshot whose `source.locator` is not the file name is an adapter error, and an unknown kind is an unsupported-adapter error that names the kind. The command rejects the `share` kind, because the import marker needs the canonical share URL.
 - **The import never publishes.** It writes no owner entry and calls no `/records`. `capture()` walks messages, compaction, and branch summaries only, so a later `start` or `upload` in an imported session uploads no import marker.
 
 ## Integration Points
@@ -63,6 +66,8 @@
 | Extension | `@earendil-works/pi-coding-agent` | `ExtensionCommandContext.isIdle`, `waitForIdle`, and `newSession({ setup })` for `/share continue`. The `setup` hook receives the replacement session's `SessionManager` (`appendCustomEntry`, `appendMessage`, `appendCustomMessageEntry`). |
 | Extension | `extension/records.mjs` | Pure mapping functions with no Pi imports. |
 | Extension | `extension/snapshot.mjs`, `extension/adapters/https-source.mjs` | Snapshot `v1` validation and the `https` source adapter. Both are plain modules with no Pi imports. |
+| Extension | `extension/adapters/file-source.mjs` | The `file` source adapter. It is a plain module with no Pi imports, and the command passes it `{root}` from `PI_SHARE_FILE_ROOT`. |
+| Extension | Source file | One read-only open under the source root. No write, create, move, or delete. |
 | Extension | Source origin | One credential-free `GET` with the snapshot `Accept` header. No redirect and no credential. |
 | Extension | Service | `fetch` to `/api/shares`, `/records`, `/draft`, `/stop`, `/revoke` and `DELETE`. |
 

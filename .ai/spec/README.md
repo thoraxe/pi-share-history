@@ -123,7 +123,7 @@ The spec is the contract. Build implementation against an approved spec, not the
 - Report P0 and P1 findings only. P0 is an incorrect contract or a false statement. P1 is a missing or untestable rule, a conflict, or a failed checklist item.
 - For an implementation commit, P0 is a correctness or contract defect. P1 is a missing test or a regression risk.
 - The author fixes each finding on the same branch. A finding can be false. Check the rule text before you change it. Record the reason in the comment for that round when you reject a finding.
-- Repeat until a round reports no P0 and no P1 findings. Record each round in a pull request comment. The last comment names every finding from every round and its outcome.
+- Repeat until a round reports no P0 and no P1 findings. Record each round in a pull request comment. The last comment names every finding from every round and its outcome. It MUST end with the line "No P0 or P1 findings".
 - The human approval in step 7 of the Spec Workflow stays separate from the review rounds.
 
 ## Architectural decisions

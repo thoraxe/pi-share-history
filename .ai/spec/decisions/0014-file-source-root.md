@@ -15,7 +15,7 @@ The snapshot contract already fixes the snapshot locator form in rule 4e. A `fil
 
 The `/share continue` command accepts a path for the `file` kind. A relative path resolves against the configured source root `PI_SHARE_FILE_ROOT`. An absolute path must resolve inside that root. The resolved path must name a file directly in the root. The command passes the bare file name to the `file` source adapter.
 
-The adapter reads one regular file under the source root. It resolves a symbolic link before the read and rejects a target outside the root. It opens the file for read only. It validates the snapshot in the file and does not change it. It accepts any known `source.kind` and keeps the source fields from the file. The command decides which kinds it imports, so the adapter does not reject a kind.
+The adapter reads one regular file under the source root. It resolves a symbolic link before the read and rejects a target outside the root. It opens the file for read only. It validates the snapshot in the file and does not change it. It accepts any known `source.kind` and keeps the source fields from the file. The command decides which kinds it imports, so the adapter does not reject a known kind. An unknown kind stays an adapter error in `snapshot-contract.md` rule 4d.
 
 ## Consequences
 

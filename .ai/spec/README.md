@@ -92,8 +92,8 @@ The spec is the contract. Build implementation against an approved spec, not the
 3. Edit the `what/` file that owns the behavior. Add or change the rules. Mark new behavior `[PLANNED: TICKET-XXXX]`.
 4. Update `constraints.md`, `glossary.md`, or `decisions/` when the change needs them.
 5. Open a pull request (PR) that contains only spec changes. Do not add implementation before approval.
-6. Request review against the checklist below.
-7. A human reviews the spec and applies the `spec-approved` label when the review passes. A spec PR without this label is not a build target.
+6. Request an independent review round. The reviewer agent did not write the spec and holds no authoring context. Fix the P0 and P1 findings. Repeat until a round reports no P0 and no P1 findings. Record each round in a pull request comment.
+7. A human reviews the spec against the checklist below and applies the `spec-approved` label when the review passes. A spec PR without this label is not a build target.
 8. Add the implementation as a second commit on the same PR. Do not open a separate implementation PR.
 9. When the behavior ships, change each marker to `[DONE: TICKET-XXXX]`.
 10. If reality must differ from the spec, change the spec first. Do not merge behavior that the spec does not describe.
@@ -116,6 +116,15 @@ The spec is the contract. Build implementation against an approved spec, not the
 - New terms are in glossary.md.
 - A new architectural choice has an ADR in decisions/.
 - A `how/` change that alters behavior starts with a `what/` change.
+
+### Review rounds
+
+- An independent reviewer agent runs each review round. The reviewer did not write the change and holds no authoring context. A pass by the author is not a review round.
+- Report P0 and P1 findings only. P0 is an incorrect contract or a false statement. P1 is a missing or untestable rule, a conflict, or a failed checklist item.
+- For an implementation commit, P0 is a correctness or contract defect. P1 is a missing test or a regression risk.
+- The author fixes each finding on the same branch. A finding can be false. Check the rule text before you change it. Record the reason in the comment for that round when you reject a finding.
+- Repeat until a round reports no P0 and no P1 findings. Record each round in a pull request comment. The last comment names every finding from every round and its outcome. It MUST end with the line "No P0 or P1 findings".
+- The human approval in step 7 of the Spec Workflow stays separate from the review rounds.
 
 ## Architectural decisions
 

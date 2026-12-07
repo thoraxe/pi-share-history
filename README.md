@@ -36,7 +36,7 @@ pi
 
 **Always set `PI_SHARE_URL` explicitly for your deployment.** It must match the server's `PUBLIC_URL`, including any path prefix. Restart Pi after changing these variables. Keep the key private and avoid committing it to Git or putting it into shared shell configuration.
 
-To import a saved snapshot file with `/share continue --from file`, also set `PI_SHARE_FILE_ROOT` to an absolute directory path. The extension reads snapshot files only from that directory. It never writes there.
+To import a saved snapshot file with `/share continue --from file`, also set `PI_SHARE_FILE_ROOT` to an absolute directory path. The extension reads snapshot files only from that directory. It never writes there. This kind needs no `PI_SHARE_URL`.
 
 ### 3. Start sharing
 

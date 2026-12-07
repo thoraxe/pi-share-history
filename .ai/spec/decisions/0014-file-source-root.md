@@ -28,10 +28,12 @@ The adapter reads one regular file under the source root. It resolves a symbolic
 - A missing file, an unreadable file, an invalid JSON body, and an unknown version each produce one error and no session.
 - The adapter reads the source fields from the file. It does not rewrite `source.kind`, `source.locator`, or `source.retrievedAt`. An unknown kind is an unsupported-adapter error.
 - A snapshot that a publisher saved from another source keeps its true origin. A file with `source.kind: https` imports with the original URL in the import marker.
+- The command rejects a file that names `source.kind: share`. A saved share snapshot needs the canonical share URL, and rule `30b` builds it from `PI_SHARE_URL`. This kind needs no service.
 - The source root gains no file. An import leaves the source file byte-identical.
 - Rejected: a snapshot locator that holds a directory. It puts a local path in a transfer document.
 - Rejected: a subdirectory locator that keeps only the file name. It can read a different file than the publisher names.
 - Rejected: an adapter that rewrites the source fields of the file. The file holds a finished snapshot.
 - Rejected: a kind check that requires `source.kind: file`. Nothing in `v1` produces such a snapshot, so offline transfer of a saved snapshot would fail.
+- Rejected: a saved share snapshot through this kind. The import marker and `customType` need the canonical share URL, so the `share` kind keeps its own read path.
 - Rejected: a file write or a file lock on the source. A snapshot is a copy.
 - Rejected: an unconfined path. It would read any file on the machine.

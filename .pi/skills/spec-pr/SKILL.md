@@ -72,8 +72,8 @@ for(const sent of s.split(/(?<=[.!?])\s+/)){const w=sent.split(/\s+/).filter(Boo
 6. Start the title with `Spec:`.
 7. Put these sections in the PR body: Summary, Issues covered, Behavior changes, Ambiguity choices, Files, Test plan.
 8. Set the test plan to `Spec review only`.
-9. Stop. Do not merge. Do not apply `spec-approved`; a human applies it after approval. Do not add `ready-to-merge` while the PR holds spec text only. Implementation continues on the same PR after approval.
-10. Report the PR URL and the rule numbers that you added.
+9. Do not merge. Do not apply `spec-approved`; a human applies it after approval. Do not add `ready-to-merge` while the PR holds spec text only. Implementation continues on the same PR after approval.
+10. Run the Independent review round below. Then report the PR URL and the rule numbers that you added.
 
 ## Independent review round
 
@@ -84,7 +84,7 @@ Open the PR. Then request an independent review before you report the PR as read
 3. Ask for P0 and P1 findings only. P0 is an incorrect contract or a false statement. P1 is a missing or untestable rule, a conflict, or a failed checklist item.
 4. Fix every P0 and P1 finding on the same branch. Push the fix as a new commit. Do not amend or force-push.
 5. Repeat steps 1 to 4 until a round reports no P0 and no P1 findings.
-6. Record the final round in a PR comment: the round count, the findings that you fixed, and the line "No P0 or P1 findings".
+6. Record the final round in a PR comment: the round count, each finding and its outcome (fixed, or rejected with the reason), and the line "No P0 or P1 findings".
 7. Stop after the review passes. The human approval gate is still open.
 
 A finding can be false. When a reviewer reports a finding, check the rule text before you change it. Do not add a rule that a false finding asks for.

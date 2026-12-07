@@ -25,7 +25,7 @@ Two gates. Do not skip one. One pull request carries both the approved spec and 
 
 1. Build against the approved spec. Add the implementation as a second commit on the same pull request branch. Do not create a separate implementation branch or pull request.
 2. Do not amend, rebase, or force-push the approved spec commit. The human approval applies to that commit.
-3. An independent reviewer agent reviews the implementation commit. Apply the same loop as the spec commit.
+3. An independent reviewer agent reviews the implementation commit. Apply the same loop as the spec commit, with the implementation P0 and P1 definitions in `.ai/spec/README.md`.
 4. An agent adds the `ready-to-merge` label and enables auto-merge (squash). Auto-merge merges the pull request.
 
 ## Development

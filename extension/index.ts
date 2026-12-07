@@ -49,7 +49,9 @@ export function continueSource(argument: string): ContinueSource {
   // Rule 39k: the `file` kind reads the locator as the remainder of the argument,
   // so a path may hold a space. Rule 39a: an empty locator is a usage error.
   if (tokens[1] === FILE_KIND) {
-    const locator = text.slice(text.indexOf(FILE_KIND) + FILE_KIND.length).trim();
+    // Rule 39k: the locator is the remainder of the argument, so a path may hold a space.
+    const locator = (/^--from\s+file(?:\s+([\s\S]*))?$/.exec(text)?.[1] ?? '').trim();
+    // Rule 39a: an empty locator is a usage error.
     if (!locator) throw new Error(USAGE);
     return { kind: FILE_KIND, locator };
   }

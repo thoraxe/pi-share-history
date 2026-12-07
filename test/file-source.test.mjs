@@ -52,7 +52,7 @@ test('the file source keeps the origin of a saved https or jira snapshot (18q, 4
   const root = sourceRoot(t);
   assert.deepEqual(KNOWN_KINDS, ['share', 'https', 'jira', 'file']);
   for (const [kind, locator] of [['https', 'https://example.test/a.json'], ['jira', 'PROJ-1/result.json']]) {
-    const name = write(root, `${kind}.json`, snapshotFor(kind === 'file' ? 'file.json' : locator, undefined, {
+    const name = write(root, `${kind}.json`, snapshotFor(locator, undefined, {
       source: { kind, locator, retrievedAt: '2026-12-03T10:00:00.000Z' },
     }));
     const read = await readSnapshot(name, { root });

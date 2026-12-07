@@ -67,4 +67,4 @@ Tests run on `node:test` with no test framework dependency. The service tests im
 
 ## Verification
 
-Unit tests cover API, persistence, routing, and the extension lifecycle. They also cover imports from a share and from an HTTPS snapshot. The rest of the suite covers the snapshot reader, the `https` source transport, drafts, theme, Markdown, viewer modes, and the new-activity count. Browser interaction, real proxies, production TLS, and container restarts still require manual verification.
+Unit tests cover API, persistence, routing, and the extension lifecycle. They also cover imports from a share, from an HTTPS snapshot, and from a local snapshot file. The rest of the suite covers the snapshot reader, the `https` source transport, the `file` source transport, drafts, theme, Markdown, viewer modes, and the new-activity count. Browser interaction, real proxies, production TLS, and container restarts still require manual verification.

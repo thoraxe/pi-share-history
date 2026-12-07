@@ -1093,13 +1093,19 @@ test('continue --from file rejects a locator outside the root, a subdirectory, a
     writeFileSync(join(outside, 'sub', 'nested.json'), JSON.stringify(fileSnapshot('nested.json')));
     await withFileRoot(async root => {
       await withExtensionSession([], async ({ command, current, sessions }) => {
-        for (const locator of [join(outside, 'outside.json'), 'sub/nested.json', 'sub\\nested.json', '~', '~/outside.json', '']) {
+        for (const locator of [join(outside, 'outside.json'), 'sub/nested.json', '~', '~/outside.json', '']) {
           await command(locator ? `continue --from file ${locator}` : 'continue --from file');
           assert.equal(current().notifications.at(-1).level, 'error', locator);
           assert.match(current().notifications.at(-1).text, /Usage: continue|directly under/, locator);
           assert.equal(sessions.length, 1, locator);
           assert.deepEqual(current().entries, [], locator);
         }
+        // A backslash is a separator on Windows and a bare file name on POSIX. Both
+        // paths reject it before a session exists, so the message is platform-defined.
+        await command('continue --from file sub\\nested.json');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.equal(sessions.length, 1);
+        assert.deepEqual(current().entries, []);
       });
     });
   } finally { rmSync(outside, { recursive: true, force: true }); }

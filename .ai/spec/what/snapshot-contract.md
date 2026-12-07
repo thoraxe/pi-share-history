@@ -69,7 +69,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 18n. The `file` source adapter MUST NOT write to the source file. It MUST NOT create, move, or delete a file under the source root. [PLANNED: #67]
 18o. The `file` source adapter MUST stop the read when the file exceeds 21 MiB. It MUST report an adapter error. It MUST NOT return a partial snapshot. [PLANNED: #67]
 18p. The `file` source adapter MUST parse the file as UTF-8 JSON. A file that is not UTF-8, not JSON, or not an object MUST be an adapter error. [PLANNED: #67]
-18q. The `file` source adapter MUST reject a snapshot whose `source.kind` is not `file` or whose `source.locator` is not the file name. It MUST keep `source.retrievedAt` from the file. [PLANNED: #67]
+18q. The `file` source adapter MUST accept any known `source.kind`. It MUST keep `source.kind`, `source.locator`, and `source.retrievedAt` from the file. When `source.kind` is `file`, it MUST reject a `source.locator` that is not the file name. [PLANNED: #67]
 19. A destination adapter MUST accept a destination locator, one snapshot, and an optional destination credential. It MUST return one result or one error. The result MUST hold `locator` and the boolean `ok`. For the service, the destination locator is the share id and the destination credential is the share owner key. [PLANNED: #63]
 19a. A destination adapter MUST NOT change a snapshot record field. [PLANNED: #63]
 19b. A destination adapter that writes through the service API MUST keep each request body at or below 1 MiB, including the JSON envelope. It MUST send at most 200 records in a request. It MUST send `live: false` unless the publisher asked for a live share. [PLANNED: #63]

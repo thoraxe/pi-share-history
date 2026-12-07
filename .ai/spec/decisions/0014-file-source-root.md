@@ -20,6 +20,7 @@ The adapter reads one regular file under the source root. It resolves a symbolic
 ## Consequences
 
 - The publisher configures one directory and can then name a file in it or in a subdirectory of it.
+- A path can hold a space. The command reads the locator as the remainder of the argument, so the three-token count in `share-lifecycle.md` rule 37a does not apply to this kind.
 - The snapshot locator keeps a credential, a home directory, and an absolute path out of the transfer document. The locator is safe in an error message and in a snapshot.
 - A path outside the source root is a usage error. A symbolic link that leaves the root is an adapter error.
 - Two files with the same name under one root share a session id, because rule 3f uses the file name only. The spec states this limit in `share-lifecycle.md`.

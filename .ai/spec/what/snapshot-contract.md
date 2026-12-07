@@ -65,11 +65,11 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 18j. The `https` source adapter MUST treat a request with no response as an adapter error. It MUST treat a certificate that does not verify as an adapter error. [DONE: #64]
 18k. A `file` source adapter MUST read one file under the source root. It MUST NOT read a file outside the source root. [PLANNED: #67]
 18l. The `file` source adapter MUST resolve a symbolic link before the read. A link target outside the source root MUST be an adapter error. [PLANNED: #67]
-18m. The `file` source adapter MUST require a regular file. A missing file, a directory, or another file type MUST be an adapter error. The error MUST name the locator. [PLANNED: #67]
+18m. The `file` source adapter MUST require a regular file. A missing file, a directory, or another file type MUST be an adapter error. The error MUST name the locator. A file that the adapter cannot read MUST be an adapter error. [PLANNED: #67]
 18n. The `file` source adapter MUST NOT write to the source file. It MUST NOT create, move, or delete a file under the source root. [PLANNED: #67]
 18o. The `file` source adapter MUST stop the read when the file exceeds 21 MiB. It MUST report an adapter error. It MUST NOT return a partial snapshot. [PLANNED: #67]
 18p. The `file` source adapter MUST parse the file as UTF-8 JSON. A file that is not UTF-8, not JSON, or not an object MUST be an adapter error. [PLANNED: #67]
-18q. The `file` source adapter MUST set `source.kind` to `file` and `source.locator` to the file name. `source.retrievedAt` MUST be the read time. [PLANNED: #67]
+18q. The `file` source adapter MUST reject a snapshot whose `source.kind` is not `file` or whose `source.locator` is not the file name. It MUST keep `source.retrievedAt` from the file. [PLANNED: #67]
 19. A destination adapter MUST accept a destination locator, one snapshot, and an optional destination credential. It MUST return one result or one error. The result MUST hold `locator` and the boolean `ok`. For the service, the destination locator is the share id and the destination credential is the share owner key. [PLANNED: #63]
 19a. A destination adapter MUST NOT change a snapshot record field. [PLANNED: #63]
 19b. A destination adapter that writes through the service API MUST keep each request body at or below 1 MiB, including the JSON envelope. It MUST send at most 200 records in a request. It MUST send `live: false` unless the publisher asked for a live share. [PLANNED: #63]
@@ -117,7 +117,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 - Adapter modules: inside the extension package. A source adapter and a destination adapter apply the same validation rules.
 - Credentials: at most one source credential and one destination credential for each adapter, and no more than one of each for each origin. A static credential comes from extension configuration. The share destination credential is the per-share owner key in the saved owner entry.
 - Share destination: the destination locator is the share id and the credential is the per-share owner key. It applies only to the service origin.
-- File source root: the extension configuration entry `PI_SHARE_FILE_ROOT` holds an absolute directory path. The source root name is the configured value. A `file` locator is a bare file name under the source root. The `/share continue` command resolves a publisher path to that name.
+- File source root: the extension configuration entry `PI_SHARE_FILE_ROOT` holds an absolute directory path. The source root name is the configured value. A `file` locator is a bare file name directly under the source root. The `/share continue` command resolves a publisher path to that name.
 - `file` source read: one read of one regular file, no write, a 21 MiB cap, and UTF-8 JSON.
 - Source locator form: rule 20 and `share-lifecycle.md` rule 24 define `share`. Rule 4e defines `file`. Rule 4g defines `https`. The Jira source ticket defines `jira`.
 - Destination locator form: rule 19 defines `share`. The adapter ticket defines the others.

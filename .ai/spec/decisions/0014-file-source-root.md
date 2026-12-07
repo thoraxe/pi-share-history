@@ -13,20 +13,23 @@ The snapshot contract already fixes the snapshot locator form in rule 4e. A `fil
 
 ## Decision
 
-The `/share continue` command accepts a path for the `file` kind. A relative path resolves against the configured source root `PI_SHARE_FILE_ROOT`. An absolute path must resolve inside that root. The command passes the bare file name to the `file` source adapter.
+The `/share continue` command accepts a path for the `file` kind. A relative path resolves against the configured source root `PI_SHARE_FILE_ROOT`. An absolute path must resolve inside that root. The resolved path must name a file directly in the root. The command passes the bare file name to the `file` source adapter.
 
-The adapter reads one regular file under the source root. It resolves a symbolic link before the read and rejects a target outside the root. It opens the file for read only.
+The adapter reads one regular file under the source root. It resolves a symbolic link before the read and rejects a target outside the root. It opens the file for read only. It validates the snapshot in the file and does not change it.
 
 ## Consequences
 
-- The publisher configures one directory and can then name a file in it or in a subdirectory of it.
+- The publisher configures one directory and can then name a file in it.
 - A path can hold a space. The command reads the locator as the remainder of the argument, so the three-token count in `share-lifecycle.md` rule 37a does not apply to this kind.
 - The snapshot locator keeps a credential, a home directory, and an absolute path out of the transfer document. The locator is safe in an error message and in a snapshot.
 - A path outside the source root is a usage error. A symbolic link that leaves the root is an adapter error.
-- Two files with the same name under one root share a session id, because rule 3f uses the file name only. The spec states this limit in `share-lifecycle.md`.
+- A subdirectory path is a usage error. The snapshot locator is a bare file name, so a subdirectory would discard a path part and could read another file.
 - A large file fails whole at the 21 MiB cap. The adapter returns no partial snapshot.
-- A missing file, an invalid JSON body, and an unknown version each produce one error and no session.
+- A missing file, an unreadable file, an invalid JSON body, and an unknown version each produce one error and no session.
+- The adapter reads the source fields from the file. It does not rewrite `source.kind`, `source.locator`, or `source.retrievedAt`. A snapshot with another kind is an error.
 - The source root gains no file. An import leaves the source file byte-identical.
 - Rejected: a snapshot locator that holds a directory. It puts a local path in a transfer document.
+- Rejected: a subdirectory locator that keeps only the file name. It can read a different file than the publisher names.
+- Rejected: an adapter that rewrites the source fields of the file. The file holds a finished snapshot.
 - Rejected: a file write or a file lock on the source. A snapshot is a copy.
 - Rejected: an unconfined path. It would read any file on the machine.

@@ -92,7 +92,7 @@ The spec is the contract. Build implementation against an approved spec, not the
 3. Edit the `what/` file that owns the behavior. Add or change the rules. Mark new behavior `[PLANNED: TICKET-XXXX]`.
 4. Update `constraints.md`, `glossary.md`, or `decisions/` when the change needs them.
 5. Open a pull request (PR) that contains only spec changes. Do not add implementation before approval.
-6. Request an independent review round. The reviewer agent did not write the spec and holds no authoring context. Fix the P0 and P1 findings. Repeat until a round reports no P0 and no P1 findings. Record the final round in a pull request comment.
+6. Request an independent review round. The reviewer agent did not write the spec and holds no authoring context. Fix the P0 and P1 findings. Repeat until a round reports no P0 and no P1 findings. Record each round in a pull request comment.
 7. A human reviews the spec against the checklist below and applies the `spec-approved` label when the review passes. A spec PR without this label is not a build target.
 8. Add the implementation as a second commit on the same PR. Do not open a separate implementation PR.
 9. When the behavior ships, change each marker to `[DONE: TICKET-XXXX]`.

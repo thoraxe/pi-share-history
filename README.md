@@ -36,6 +36,8 @@ pi
 
 **Always set `PI_SHARE_URL` explicitly for your deployment.** It must match the server's `PUBLIC_URL`, including any path prefix. Restart Pi after changing these variables. Keep the key private and avoid committing it to Git or putting it into shared shell configuration.
 
+To import a saved snapshot file with `/share continue --from file`, also set `PI_SHARE_FILE_ROOT` to an absolute directory path. The extension reads snapshot files only from that directory. It never writes there. This kind needs no `PI_SHARE_URL`.
+
 ### 3. Start sharing
 
 Inside Pi:
@@ -60,7 +62,7 @@ After pair programming, use `/share stop` to stop live updates while keeping the
 | `/share delete` | Delete the hosted copy, not local Pi history |
 | `/share drafts on` | Opt in to sharing unsent editor text while live sharing |
 | `/share drafts off` | Disable draft previews and clear the current preview |
-| `/share continue [--from share\|url] <locator>` | Build a new local session from a share id, a viewer link, or an HTTPS snapshot URL; it does not publish |
+| `/share continue [--from share\|url\|file] <locator>` | Build a new local session from a share id, a viewer link, an HTTPS snapshot URL, or a local snapshot file; it does not publish |
 
 Pi 1.5 and later ship their own `/share` command (Radius artifact or GitHub gist) and reserve the name for it. On those versions this extension registers **`/pishare`** instead, so read `/share` in the table above as `/pishare`. On older Pi both names work and a bare `/share` reports status. Actions and output are identical under either name.
 
@@ -69,6 +71,8 @@ Resuming Pi never automatically resumes publishing. Uploading again updates the 
 `/share continue <share>` accepts a 32-character share id or a viewer link on the configured service. It reads the public transcript, asks for confirmation, and starts a new local session that holds only the published text: user and reply text become messages, and every other record becomes a text-only custom message. The session keeps no system prompt, tool calls, images, thinking, or signatures, and it **does not publish automatically**. Run `/share start` in it to create a new share with its own owner key.
 
 `/share continue --from url https://example.com/session.snapshot.v1.json` reads a snapshot `v1` document instead of a share. The document must use the `application/vnd.pi-share.snapshot.v1+json` media type and name its own URL as `source.locator`. The extension sends no credential, follows no redirect, stops after 5 seconds, and rejects a body above 21 MiB. `--from share <locator>` is the explicit form of the share import.
+
+`/share continue --from file <path>` reads a saved snapshot file under `PI_SHARE_FILE_ROOT`. A relative path resolves against that root. An absolute path must resolve inside it, and the file must sit directly in the root. The extension reads one regular file, read only, with a 21 MiB cap. It never writes to the file or the root. The import keeps the snapshot's `source.kind` and `source.locator`, so a snapshot that was saved from an `https` source keeps its origin. It rejects a snapshot whose kind is `share`, because that locator is a share id.
 
 ### Optional: share what you are typing
 

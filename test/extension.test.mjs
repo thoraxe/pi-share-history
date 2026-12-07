@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { dirname, join } from 'node:path';
@@ -48,6 +48,31 @@ async function serveSnapshot(handler) {
 }
 const IMPORT = 'pi-share-history-import-v1';
 const OWNER = 'pi-share-history-owner-v1';
+
+// Rules 39 and 40: a temporary source root that holds the snapshot files. The
+// helper restores PI_SHARE_FILE_ROOT and removes the root after each test.
+function fileSnapshot(locator, records = [{ id: 'r1', kind: 'user', timestamp: 1, text: 'hello' }], overrides = {}) {
+  return {
+    version: 1,
+    session: { id: 'file-session', title: 'File session' },
+    source: { kind: 'file', locator, retrievedAt: '2026-12-03T10:00:00.000Z' },
+    created: '2026-12-03T09:00:00.000Z',
+    updated: '2026-12-03T09:30:00.000Z',
+    records,
+    limits: { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 },
+    ...overrides,
+  };
+}
+async function withFileRoot(run, configure = root => root) {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-file-root-'));
+  const previous = process.env.PI_SHARE_FILE_ROOT;
+  process.env.PI_SHARE_FILE_ROOT = configure(dir);
+  try { await run(dir); }
+  finally {
+    if (previous === undefined) delete process.env.PI_SHARE_FILE_ROOT; else process.env.PI_SHARE_FILE_ROOT = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 // Creates one share and stores its records through the public API, so a test can
 // hand the extension a real source share. The service accepts 200 records per
@@ -374,7 +399,7 @@ test('continue accepts one share id or the viewer URL under the service URL (24,
     id.slice(0, 31),
     'not a share',
     '',
-  ]) assert.throws(() => shareIdFromArgument(argument, base), /Usage: continue \[--from share\|url\]/, argument);
+  ]) assert.throws(() => shareIdFromArgument(argument, base), /Usage: continue \[--from share\|url\|file\]/, argument);
 });
 
 test('continue imports a share as a local session with the marker, roles, order, and text only (24, 26, 29-34, 35)', async () => {
@@ -498,7 +523,7 @@ test('continue rejects a bad argument, a foreign origin, a missing service URL, 
     ]) {
       await command(action);
       assert.equal(current().notifications.at(-1).level, 'error', action);
-      assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\]/, action);
+      assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\|file\]/, action);
     }
     assert.equal(sessions.length, 1);
 
@@ -774,7 +799,7 @@ test('the continue grammar takes an explicit source kind before any request (37,
   assert.deepEqual(continueSource('--from url https://example.test/a.json'), { kind: 'url', locator: 'https://example.test/a.json' });
   // Rule 37a: any other token count is a usage error.
   for (const argument of ['', '   ', '--from', '--from url', '--from url a b', 'a b']) {
-    assert.throws(() => continueSource(argument), /Usage: continue \[--from share\|url\]/, argument);
+    assert.throws(() => continueSource(argument), /Usage: continue \[--from share\|url\|file\]/, argument);
   }
   // Rule 37c: an unknown kind is a usage error that names the kind.
   assert.throws(() => continueSource('--from jira https://example.test/a.json'), /Unknown source kind "jira"/);
@@ -886,7 +911,7 @@ test('continue --from url rejects a bad locator with a usage error and sends no 
       ]) {
         await command(`continue --from url ${locator}`);
         assert.equal(current().notifications.at(-1).level, 'error', locator);
-        assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\]/, locator);
+        assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\|file\]/, locator);
         assert.equal(sessions.length, 1, locator);
       }
       // Rule 38a: a rejected locator sends no request and holds no credential.
@@ -973,4 +998,241 @@ test('continue --from url reports a snapshot over the 2,000-record import limit 
       assert.deepEqual(current().entries, []);
     });
   } finally { await endpoint.close(); }
+});
+
+test('continue --from file imports a snapshot with the source marker, roles, order, and text only (39, 39c, 39i-39k, 40, 40a, 40d, 40e)', async () => {
+  await withFileRoot(async root => {
+    const records = [
+      { id: 'r1', kind: 'user', timestamp: 1, text: 'First prompt' },
+      { id: 'r2', kind: 'assistant', timestamp: 2, text: 'First answer' },
+      { id: 'r3', kind: 'tool', timestamp: 3, text: '{"command":"ls"}' },
+      { id: 'r4', kind: 'user', timestamp: 4, text: '   ' },
+      { id: 'r5', kind: 'assistant', timestamp: 5, text: 'Second answer' },
+    ];
+    const name = 'saved.snapshot.v1.json';
+    writeFileSync(join(root, name), JSON.stringify(fileSnapshot(name, records)));
+    const before = readFileSync(join(root, name));
+    const entriesBefore = readdirSync(root).sort();
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      // Rule 39a: a relative locator resolves against the source root.
+      await command(`continue --from file ${name}`);
+      assert.equal(sessions.length, 2, 'the import replaces the session once');
+      const branch = current().entries;
+      // Rules 30d, 39c, and 40d: the marker is first and names the source kind and locator.
+      assert.equal(branch[0].type, 'custom');
+      assert.equal(branch[0].customType, IMPORT);
+      assert.equal(branch[0].data.sourceKind, 'file');
+      assert.equal(branch[0].data.sourceUrl, name);
+      assert.equal(branch[0].data.shareUrl, undefined);
+      assert.match(branch[0].data.importedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      assert.equal(new Date(branch[0].data.importedAt).toISOString(), branch[0].data.importedAt);
+      // Rules 39i and 39j: roles kept in order, other kinds text-only, empty text skipped.
+      const imported = branch.slice(1);
+      assert.deepEqual(imported.map(entry => entry.type), ['message', 'message', 'custom_message', 'message']);
+      assert.deepEqual(imported.map(entry => entry.type === 'message' ? entry.message.content[0].text : entry.content), [
+        'First prompt', 'First answer', '{"command":"ls"}', 'Second answer',
+      ]);
+      // Rule 32b: every custom message carries the source URL.
+      assert.equal(imported[2].customType, name);
+      // Rules 33b, 34, 34a, and 40e: no agent turn, no publish, no owner entry.
+      assert.deepEqual(current().sent, []);
+      assert.equal(branch.some(entry => entry.customType === OWNER), false);
+      // Rule 30f: status names the source.
+      await command('status');
+      assert.ok(current().notifications.at(-1).text.includes(`Source: ${name}`));
+      assert.equal(current().notifications.at(-1).text.includes('Source share:'), false);
+      // Rule 40a: the source file is byte-identical and the root holds no new file.
+      assert.deepEqual(readFileSync(join(root, name)), before);
+      assert.deepEqual(readdirSync(root).sort(), entriesBefore);
+      assert.equal(sessions.length, 2);
+    });
+  });
+});
+
+test('continue --from file accepts a relative path, an absolute path, and a path with a space (39a, 39k, 40b)', async () => {
+  await withFileRoot(async root => {
+    writeFileSync(join(root, 'relative.json'), JSON.stringify(fileSnapshot('relative.json')));
+    writeFileSync(join(root, 'absolute.json'), JSON.stringify(fileSnapshot('absolute.json')));
+    writeFileSync(join(root, 'a file.json'), JSON.stringify(fileSnapshot('a file.json')));
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      await command('continue --from file relative.json');
+      assert.equal(current().entries[0].data.sourceUrl, 'relative.json');
+      await command(`continue --from file ${join(root, 'absolute.json')}`);
+      assert.equal(current().entries[0].data.sourceUrl, 'absolute.json');
+      // Rule 39k: the locator is the remainder of the argument, so a space is allowed.
+      await command('continue --from file a file.json');
+      assert.equal(current().entries[0].data.sourceUrl, 'a file.json');
+      assert.equal(sessions.length, 4);
+    });
+  });
+});
+
+test('continue --from file accepts a saved https snapshot and keeps its origin (18q, 39, 40b)', async () => {
+  await withFileRoot(async root => {
+    const locator = 'https://example.test/snapshot.json';
+    writeFileSync(join(root, 'saved-https.json'), JSON.stringify(fileSnapshot('ignored', [
+      { id: 'r1', kind: 'user', timestamp: 1, text: 'From https' },
+    ], { source: { kind: 'https', locator, retrievedAt: '2026-12-03T10:00:00.000Z' } })));
+    await withExtensionSession([], async ({ command, current }) => {
+      await command('continue --from file saved-https.json');
+      const marker = current().entries[0].data;
+      assert.equal(marker.sourceKind, 'https');
+      assert.equal(marker.sourceUrl, locator);
+      assert.equal(marker.shareUrl, undefined);
+      assert.equal(current().entries[1].type, 'message');
+      assert.equal(current().entries[1].message.content[0].text, 'From https');
+    });
+  });
+});
+
+test('continue --from file rejects a locator outside the root, a subdirectory, an empty locator, and a home directory without a session (39a, 40b)', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'pi-file-outside-'));
+  try {
+    writeFileSync(join(outside, 'outside.json'), JSON.stringify(fileSnapshot('outside.json')));
+    mkdirSync(join(outside, 'sub'));
+    writeFileSync(join(outside, 'sub', 'nested.json'), JSON.stringify(fileSnapshot('nested.json')));
+    await withFileRoot(async root => {
+      await withExtensionSession([], async ({ command, current, sessions }) => {
+        for (const locator of [join(outside, 'outside.json'), 'sub/nested.json', '~', '~/outside.json', '']) {
+          await command(locator ? `continue --from file ${locator}` : 'continue --from file');
+          assert.equal(current().notifications.at(-1).level, 'error', locator);
+          assert.match(current().notifications.at(-1).text, /Usage: continue|directly under/, locator);
+          assert.equal(sessions.length, 1, locator);
+          assert.deepEqual(current().entries, [], locator);
+        }
+        // A backslash is a separator on Windows and a bare file name on POSIX. Both
+        // paths reject it before a session exists, so the message is platform-defined.
+        await command('continue --from file sub\\nested.json');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.equal(sessions.length, 1);
+        assert.deepEqual(current().entries, []);
+      });
+    });
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+test('continue --from file reports a share kind, an unknown kind, and a locator mismatch with no session (4d, 18q, 39, 39c, 40b)', async () => {
+  await withFileRoot(async root => {
+    writeFileSync(join(root, 'share.json'), JSON.stringify(fileSnapshot('share.json', undefined, {
+      source: { kind: 'share', locator: 'A'.repeat(32), retrievedAt: '2026-12-03T10:00:00.000Z' },
+    })));
+    writeFileSync(join(root, 'unknown.json'), JSON.stringify(fileSnapshot('unknown.json', undefined, {
+      source: { kind: 'ftp', locator: 'unknown.json', retrievedAt: '2026-12-03T10:00:00.000Z' },
+    })));
+    writeFileSync(join(root, 'mismatch.json'), JSON.stringify(fileSnapshot('another.json')));
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      const cases = [
+        ['share.json', /kind is "share"/],
+        ['unknown.json', /source kind is "ftp"/],
+        ['mismatch.json', /source locator "another\.json" differs from the file name/],
+      ];
+      for (const [name, pattern] of cases) {
+        await command(`continue --from file ${name}`);
+        assert.equal(current().notifications.at(-1).level, 'error', name);
+        assert.match(current().notifications.at(-1).text, pattern, name);
+        assert.equal(sessions.length, 1, name);
+        assert.deepEqual(current().entries, [], name);
+      }
+    });
+  });
+});
+
+test('continue --from file requires an absolute directory PI_SHARE_FILE_ROOT (39d, 40c)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-file-root-'));
+  const file = join(dir, 'a.json');
+  writeFileSync(file, JSON.stringify(fileSnapshot('a.json')));
+  const previous = process.env.PI_SHARE_FILE_ROOT;
+  try {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      for (const configure of [() => delete process.env.PI_SHARE_FILE_ROOT, () => { process.env.PI_SHARE_FILE_ROOT = 'relative/dir'; }, () => { process.env.PI_SHARE_FILE_ROOT = file; }]) {
+        configure();
+        await command('continue --from file a.json');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.match(current().notifications.at(-1).text, /PI_SHARE_FILE_ROOT/);
+        assert.equal(sessions.length, 1);
+        assert.deepEqual(current().entries, []);
+      }
+    });
+  } finally {
+    if (previous === undefined) delete process.env.PI_SHARE_FILE_ROOT; else process.env.PI_SHARE_FILE_ROOT = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('continue --from file reports each source failure and creates no session (39e, 39f, 39g, 40, 40c)', async () => {
+  await withFileRoot(async root => {
+    writeFileSync(join(root, 'invalid.json'), '{ not json');
+    writeFileSync(join(root, 'version.json'), JSON.stringify(fileSnapshot('version.json', undefined, { version: 7 })));
+    writeFileSync(join(root, 'empty.json'), JSON.stringify(fileSnapshot('empty.json', [])));
+    writeFileSync(join(root, 'field.json'), JSON.stringify(fileSnapshot('field.json', [{ id: 'r1', kind: 'user', timestamp: 1, text: 'x', signature: 's' }])));
+    writeFileSync(join(root, 'large.json'), '');
+    truncateSync(join(root, 'large.json'), 22 * 1024 * 1024);
+    mkdirSync(join(root, 'folder'));
+    writeFileSync(join(root, 'many.json'), JSON.stringify(fileSnapshot('many.json',
+      Array.from({ length: 2001 }, (_, index) => ({ id: `r${index}`, kind: 'user', timestamp: index, text: `line ${index}` })))));
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      const cases = [
+        ['missing.json', /file: missing\.json: the file is missing/],
+        ['invalid.json', /invalid\.json: the file is not JSON/],
+        ['version.json', /version is 7.*supports version 1/],
+        ['empty.json', /holds no text to import/],
+        ['field.json', /field "signature"/],
+        ['large.json', /larger than 22020096 bytes/],
+        ['folder', /folder: the locator is not a regular file/],
+        ['many.json', /holds 2001 records.*2000/],
+      ];
+      for (const [name, pattern] of cases) {
+        await command(`continue --from file ${name}`);
+        assert.equal(current().notifications.at(-1).level, 'error', name);
+        assert.match(current().notifications.at(-1).text, pattern, name);
+        assert.equal(sessions.length, 1, name);
+        assert.deepEqual(current().entries, [], name);
+      }
+    });
+  });
+});
+
+// Rule 40c: a link that leaves the source root is an adapter error. Windows needs
+// a privilege for this call, so the test skips when the platform refuses.
+test('continue --from file rejects a symbolic link outside the source root (18l, 40c)', async (t) => {
+  const outside = mkdtempSync(join(tmpdir(), 'pi-file-outside-'));
+  try {
+    writeFileSync(join(outside, 'outside.json'), JSON.stringify(fileSnapshot('escape.json')));
+    await withFileRoot(async root => {
+      try { symlinkSync(join(outside, 'outside.json'), join(root, 'escape.json')); }
+      catch (error) {
+        if (error.code === 'EPERM' || error.code === 'EACCES') return t.skip(`the platform refuses a symbolic link: ${error.code}`);
+        throw error;
+      }
+      await withExtensionSession([], async ({ command, current, sessions }) => {
+        await command('continue --from file escape.json');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.match(current().notifications.at(-1).text, /resolves outside the source root/);
+        assert.equal(sessions.length, 1);
+      });
+    });
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+test('continue --from file needs no PI_SHARE_URL and the grammar reads the rest of the argument (37a, 39b, 39k)', async () => {
+  // Rule 39k: a `file` locator holds a space and the three-token count does not apply.
+  assert.deepEqual(continueSource('--from file my snapshot.json'), { kind: 'file', locator: 'my snapshot.json' });
+  assert.deepEqual(continueSource('  --from   file   a  b.json  '), { kind: 'file', locator: 'a  b.json' });
+  for (const argument of ['--from file', '--from file   ']) {
+    assert.throws(() => continueSource(argument), /Usage: continue/, argument);
+  }
+  await withFileRoot(async root => {
+    writeFileSync(join(root, 'saved.json'), JSON.stringify(fileSnapshot('saved.json')));
+    const previous = process.env.PI_SHARE_URL;
+    try {
+      await withExtensionSession([], async ({ command, current, sessions }) => {
+        delete process.env.PI_SHARE_URL;
+        await command('continue --from file saved.json');
+        assert.equal(sessions.length, 2);
+        assert.equal(current().entries[0].data.sourceKind, 'file');
+      });
+    } finally {
+      if (previous === undefined) delete process.env.PI_SHARE_URL; else process.env.PI_SHARE_URL = previous;
+    }
+  });
 });

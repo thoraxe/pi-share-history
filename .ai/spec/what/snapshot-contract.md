@@ -63,13 +63,20 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 18h. The `https` source adapter MUST stop the request after 5 seconds. A timeout MUST be an adapter error. [DONE: #64]
 18i. The `https` source adapter MUST parse the body as JSON. A body that is not JSON, or is not an object, MUST be an adapter error. [DONE: #64]
 18j. The `https` source adapter MUST treat a request with no response as an adapter error. It MUST treat a certificate that does not verify as an adapter error. [DONE: #64]
+18k. A `file` source adapter MUST read one file under the source root. It MUST NOT read a file outside the source root. [DONE: #67]
+18l. The `file` source adapter MUST resolve a symbolic link before the read. A link target outside the source root MUST be an adapter error. [DONE: #67]
+18m. The `file` source adapter MUST require a regular file. A missing file, a directory, or another file type MUST be an adapter error. The error MUST name the locator. A file that the adapter cannot read MUST be an adapter error. [DONE: #67]
+18n. The `file` source adapter MUST NOT write to the source file. It MUST NOT create, move, or delete a file under the source root. [DONE: #67]
+18o. The `file` source adapter MUST stop the read when the file exceeds 21 MiB. It MUST report an adapter error. It MUST NOT return a partial snapshot. [DONE: #67]
+18p. The `file` source adapter MUST parse the file as UTF-8 JSON. A file that is not UTF-8, not JSON, or not an object MUST be an adapter error. [DONE: #67]
+18q. The `file` source adapter MUST accept a snapshot with a known `source.kind`. It MUST keep `source.kind`, `source.locator`, and `source.retrievedAt` from the file. When `source.kind` is `file`, it MUST reject a `source.locator` that is not the file name. [DONE: #67]
 19. A destination adapter MUST accept a destination locator, one snapshot, and an optional destination credential. It MUST return one result or one error. The result MUST hold `locator` and the boolean `ok`. For the service, the destination locator is the share id and the destination credential is the share owner key. [PLANNED: #63]
 19a. A destination adapter MUST NOT change a snapshot record field. [PLANNED: #63]
 19b. A destination adapter that writes through the service API MUST keep each request body at or below 1 MiB, including the JSON envelope. It MUST send at most 200 records in a request. It MUST send `live: false` unless the publisher asked for a live share. [PLANNED: #63]
 19c. A destination adapter MUST report an adapter error when the saved owner entry holds no key for the share id. [PLANNED: #63]
 20. The extension MUST select an adapter from an explicit adapter kind. It MUST NOT infer the adapter from a URL scheme, host name, or path shape. `share-lifecycle.md` rule 37 defines the kind token and the grammar. [PLANNED: #63]
 20a. When a command serves more than one adapter kind, its input MUST hold the kind as a separate token or field. The command grammar defines the kind token. When the command defines a default kind, the input MAY omit the kind token. A command that rule 20 fixes to one adapter kind gets the kind from its command binding. The input holds no kind. The extension MUST NOT read the kind from the locator. [PLANNED: #63]
-20b. The `/share continue` command serves the `share` and `https` source adapters. Its kind tokens are `share` and `url`. `share-lifecycle.md` rule 37 defines the grammar and the default. [DONE: #64]
+20b. The `/share continue` command serves the `share`, `https`, and `file` source adapters. Its kind tokens are `share`, `url`, and `file`. `share-lifecycle.md` rule 37 defines the grammar and the default. [DONE: #67]
 21. The extension MUST reject an unknown adapter kind before it sends a network request or reads a file. [PLANNED: #63]
 22. A source credential MUST apply only to the source origin. A destination credential MUST apply only to the destination origin. An adapter MUST NOT use the team upload key. [PLANNED: #63]
 23. An adapter MUST NOT send a credential to an origin other than the origin that owns the credential. It MUST NOT send a credential over plain HTTP, except to `localhost`, `127.0.0.1`, or `[::1]`. [PLANNED: #63]
@@ -110,7 +117,8 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 - Adapter modules: inside the extension package. A source adapter and a destination adapter apply the same validation rules.
 - Credentials: at most one source credential and one destination credential for each adapter, and no more than one of each for each origin. A static credential comes from extension configuration. The share destination credential is the per-share owner key in the saved owner entry.
 - Share destination: the destination locator is the share id and the credential is the per-share owner key. It applies only to the service origin.
-- File source root: a configured directory and a name. A file locator is a bare file name under it.
+- File source root: the extension configuration entry `PI_SHARE_FILE_ROOT` holds an absolute directory path. The source root name is the configured value. A `file` locator is a bare file name directly under the source root. The `/share continue` command resolves a publisher path to that name.
+- `file` source read: one read of one regular file, no write, a 21 MiB cap, and UTF-8 JSON.
 - Source locator form: rule 20 and `share-lifecycle.md` rule 24 define `share`. Rule 4e defines `file`. Rule 4g defines `https`. The Jira source ticket defines `jira`.
 - Destination locator form: rule 19 defines `share`. The adapter ticket defines the others.
 - Destination kinds in `v1`: `share`, plus the kinds that destination tickets define. The extension rejects a destination kind that no adapter provides.
@@ -135,5 +143,6 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 |---|---|
 | #63 | Add canonical snapshot `v1`, the adapter boundary, and the credential broker boundary. |
 | #64 | Add the `https` source locator and the `https` source transport rules. |
+| #67 | Add the `file` source root and the `file` source transport rules. |
 
 The contract ships in #63. Adapter tickets #64 through #67 implement it and close these markers as `[DONE]`.

@@ -60,10 +60,10 @@
 | **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |
 | **Source content** | The data that a source provides before the adapter maps it to a snapshot. |
 | **Source identity** | The stable value that names a source. An `https` source uses the request URL without a credential, query string, or fragment. A `jira` or `file` source joins the named parts with a newline. |
-| **Source selection** | The `--from <kind>` tokens that start a `continue` command. The tokens are `share` and `url`. The `url` token selects the `https` source adapter. |
+| **Source selection** | The `--from <kind>` tokens that start a `continue` command. The tokens are `share`, `url`, and `file`. The `url` token selects the `https` source adapter. The `file` token selects the `file` source adapter. |
 | **Source URL** | The canonical address of a non-share source. It is `source.locator` and the `sourceUrl` field of an import marker. |
 | **Source kind** | The `source.kind` value that names an adapter, for example `share`, `https`, `jira`, or `file`. |
-| **Source root** | A configured directory and name that hold file sources. A file locator is a bare name under it. |
+| **Source root** | A configured directory and name that hold file sources. The extension configuration entry `PI_SHARE_FILE_ROOT` names it. A file locator is a bare name under it. |
 | **Record body** | One record object serialized as JSON. The record bodies have a 20 MiB budget. |
 | **Write result** | The broker output for a destination write. It holds a boolean `ok`. The adapter maps it to the result in `what/snapshot-contract.md` rule 19. |
 | **Viewer** | A browser that reads the directory or a transcript. It needs no authentication. |

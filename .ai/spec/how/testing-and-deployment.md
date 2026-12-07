@@ -7,9 +7,10 @@ Tests run on `node:test` with no test framework dependency. The service tests im
 | File | Key Symbols | Responsibility |
 |---|---|---|
 | `test/service.test.mjs` | temp-dir `createService`, `fetch` helper | Auth, multi-publisher isolation, SSE, restart persistence, revoke/delete, quota rollback, config validation, record allowlist. |
-| `test/extension.test.mjs` | fake `pi` and `ctx` objects, `publishShare()`, `snapshotFor()`, `serveSnapshot()` | Full lifecycle against a real service at `/` and `/pi-history`, record mapping for messages and tools including history capture, `/share` version detection, and `/share continue` import coverage for the `share` and `url` kinds. |
+| `test/extension.test.mjs` | fake `pi` and `ctx` objects, `publishShare()`, `snapshotFor()`, `serveSnapshot()`, `withFileRoot()` | Full lifecycle against a real service at `/` and `/pi-history`, record mapping for messages and tools including history capture, `/share` version detection, and `/share continue` import coverage for the `share`, `url`, and `file` kinds. |
 | `test/snapshot.test.mjs` | `snapshot()` fixture | Snapshot `v1` reader rules: version, top-level and nested fields, `limits`, the record allowlist, and the canonical `https` locator. |
 | `test/https-source.test.mjs` | `serve()` TLS server, `snapshot()` fixture | `https` source transport: one credential-free `GET`, media type, redirect, status, JSON body, 21 MiB cap, 5 s timeout, certificate check, and adapter error text. |
+| `test/file-source.test.mjs` | `sourceRoot()`, `snapshotFor()` fixture | `file` source reads: one read-only open, symlink resolution and the root check, a directory or missing file, UTF-8 and JSON failures, the 21 MiB cap, the known-kind check, and the file-name locator check. |
 | `test/drafts.test.mjs` | `fixture`, `until`, jsdom viewer | Owner-only/ephemeral drafts, revision ordering, submission without duplicates, expiry, disconnect cleanup. |
 | `test/subpath.test.mjs` | prefix fixtures | Prefixed API/assets/SSE, canonical redirect, legacy link handling, client URL construction. |
 | `test/markdown.test.mjs` | `browser()`, `modeViewer()`, `placeReader()`, `copyButtons()`, jsdom | Rendering, sanitization, raw HTML/image blocking, toggle persistence, fail-closed behavior, Read/Advanced modes, empty-record hiding, record roles, tool groups, metadata visibility, compact share state, new-activity pill, record anchors, deep links, copy-link actions. |
@@ -66,4 +67,4 @@ Tests run on `node:test` with no test framework dependency. The service tests im
 
 ## Verification
 
-Unit tests cover API, persistence, routing, and the extension lifecycle. They also cover imports from a share and from an HTTPS snapshot. The rest of the suite covers the snapshot reader, the `https` source transport, drafts, theme, Markdown, viewer modes, and the new-activity count. Browser interaction, real proxies, production TLS, and container restarts still require manual verification.
+Unit tests cover API, persistence, routing, and the extension lifecycle. They also cover imports from a share, from an HTTPS snapshot, and from a local snapshot file. The rest of the suite covers the snapshot reader, the `https` source transport, the `file` source transport, drafts, theme, Markdown, viewer modes, and the new-activity count. Browser interaction, real proxies, production TLS, and container restarts still require manual verification.

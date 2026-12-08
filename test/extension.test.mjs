@@ -1478,6 +1478,20 @@ test('share save truncates a long summary with the truncation marker (41f, recor
   });
 });
 
+// Rule 3a with record-format rule 3: a live branch capture also truncates a
+// long summary with the marker, not a silent cut.
+test('a live upload truncates a long summary with the truncation marker (3a, record-format 3)', async () => {
+  const branch = [{ type: 'branch_summary', id: 'b1', timestamp: '2026-12-01T00:00:00.000Z', summary: 's'.repeat(25000) }];
+  await withExtensionSession(branch, async ({ base, command, current }) => {
+    await command('upload');
+    const owner = current().entries.find(entry => entry.customType === OWNER).data;
+    const published = await fetch(`${base}/api/shares/${owner.id}`).then(response => response.json());
+    const text = published.records.find(record => record.id === 'entry:b1').text;
+    assert.equal(text.length, 24000 + '\n[truncated by pi-share-history]'.length);
+    assert.ok(text.endsWith('\n[truncated by pi-share-history]'));
+  });
+});
+
 // Rules 42 and 41h with snapshot-contract rule 8: an oversize snapshot fails on
 // the record-body budget, distinct from the record-count limit. 900 records of
 // 24,000 characters pass the per-record cap and the record count but exceed the

@@ -432,7 +432,9 @@ export default async function (pi: ExtensionAPI) {
           }));
         }
       } else if (entry.type === 'compaction' || entry.type === 'branch_summary') {
-        put({ id: `entry:${entry.id}`, kind: entry.type, timestamp: Date.parse(entry.timestamp), text: entry.summary.slice(0, 24000), label: entry.type });
+        // Rule 3a with record-format rule 3: the live branch capture truncates
+        // summaries with the marker, like the save path.
+        put({ id: `entry:${entry.id}`, kind: entry.type, timestamp: Date.parse(entry.timestamp), text: truncate(entry.summary), label: entry.type });
       }
     }
   }

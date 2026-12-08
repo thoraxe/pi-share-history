@@ -14,7 +14,7 @@ Stop and report when either condition is false:
 1. The spec PR is open.
 2. A human applied the `spec-approved` label to the spec PR.
 
-An agent MUST NOT apply `spec-approved`. That label is the human approval gate. Do not start implementation before it exists.
+An agent MUST NOT apply `spec-approved`. That label is the human approval gate. Do not start implementation before it exists. Exception: a pull request that only flips `[PLANNED]` markers to `[DONE]` for already-merged, already-tested code is not an implementation target; see the exception near the end of this skill.
 
 Check with:
 

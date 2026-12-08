@@ -7,7 +7,8 @@
 | **Extension** | The Pi plugin in `extension/`. It captures records and uploads them. |
 | **Share** | One published Pi session. A `shares` row holds its id, title, owner hash, timestamps, live flag, and revoked flag. |
 | **Share id** | The 32-character identifier of a share. It matches `[A-Za-z0-9_-]{32}`. |
-| **Session id** | The stable identifier of a session in a snapshot. For a share it is the share id. For another source it is the source identity in rule 3a form, or its SHA-256 hex digest. It matches `[A-Za-z0-9_-]{1,64}`. |
+| **Session id** | The stable identifier of a session in a snapshot. For a share it is the share id. For another source it is the source identity in rule 3a form, or its SHA-256 hex digest. For a saved file it is the local session identity. It matches `[A-Za-z0-9_-]{1,64}`. |
+| **Local session identity** | The Pi session id that the Pi context supplies for the current session. `/share save` uses it as `session.id`, or its SHA-256 hex digest when the value does not match rule 3a. |
 | **Service URL** | The normalized base URL in `PI_SHARE_URL`. It includes the path prefix. |
 | **Share URL** | The viewer URL for a share. It is the service URL, `/s/`, and the share id. |
 | **Pi context** | The Pi extension context. It supplies the UI, session manager, and command actions. |
@@ -48,6 +49,8 @@
 | **Issue key** | The Jira issue identifier, for example `PROJ-123`. |
 | **Attachment name** | The file name of a Jira attachment. |
 | **Snapshot** | A versioned JSON document that holds publishable records for transfer between adapters. Snapshot `v1` is the only format. |
+| **Branch order** | The order of the entries in the current Pi branch, from the first entry to the last. A saved snapshot keeps that order. |
+| **Save** | The `/share save` action. It writes the current branch as one snapshot file under the source root and publishes nothing. |
 | **Source adapter** | An extension module that reads a locator and returns one snapshot. |
 | **Destination adapter** | An extension module that accepts one snapshot and writes it to a destination. |
 | **Reader** | An adapter that reads a snapshot. A source adapter validates its output and a destination adapter validates its input. |
@@ -63,7 +66,7 @@
 | **Source selection** | The `--from <kind>` tokens that start a `continue` command. The tokens are `share`, `url`, and `file`. The `url` token selects the `https` source adapter. The `file` token selects the `file` source adapter. |
 | **Source URL** | The canonical address of a non-share source. It is `source.locator` and the `sourceUrl` field of an import marker. |
 | **Source kind** | The `source.kind` value that names an adapter, for example `share`, `https`, `jira`, or `file`. |
-| **Source root** | A configured directory and name that hold file sources. The extension configuration entry `PI_SHARE_FILE_ROOT` names it. A file locator is a bare name under it. |
+| **Source root** | A configured directory and name that hold snapshot files. The extension configuration entry `PI_SHARE_FILE_ROOT` names it. A file locator is a bare name under it. `/share save` writes there and `/share continue --from file` reads there. |
 | **Record body** | One record object serialized as JSON. The record bodies have a 20 MiB budget. |
 | **Write result** | The broker output for a destination write. It holds a boolean `ok`. The adapter maps it to the result in `what/snapshot-contract.md` rule 19. |
 | **Viewer** | A browser that reads the directory or a transcript. It needs no authentication. |

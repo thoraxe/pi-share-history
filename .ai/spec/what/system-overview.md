@@ -16,6 +16,7 @@ Pi share history has two parts: a Pi extension that captures and uploads session
 ### Component inventory
 
 7. The extension (`extension/`) registers share commands in Pi, captures session records, and uploads them in batches. It also starts a local session from a share, an HTTPS snapshot source, or a local snapshot file.
+7a. The extension also writes one snapshot file under `PI_SHARE_FILE_ROOT`. [DONE: #72]
 8. The service (`server/`) validates configuration, owns the SQLite database, exposes the HTTP API, and fans out live invalidations over SSE.
 9. The browser client (`web/`) renders the directory and transcripts, follows live updates, and applies presentation-only Markdown and theme choices.
 
@@ -55,7 +56,8 @@ Extension environment:
 
 - `PI_SHARE_URL` — service URL including any path prefix. It MUST equal the service `PUBLIC_URL`.
 - `PI_SHARE_KEY` — team upload key, sent as a Bearer token when creating a share.
-- `PI_SHARE_FILE_ROOT` — source root directory for `/share continue --from file`. It is optional. [DONE: #67]
+- `PI_SHARE_FILE_ROOT` — source root directory for the `file` kind. It holds the files that `/share continue --from file` reads. [DONE: #67]
+- `PI_SHARE_FILE_ROOT` also holds the files that `/share save` writes. [DONE: #72]
 
 ## Constraints
 
@@ -69,3 +71,4 @@ Extension environment:
 | Ticket | Summary |
 |---|---|
 | #67 | Add `PI_SHARE_FILE_ROOT` for the `file` source kind. |
+| #72 | Add `/share save` to write a snapshot file under `PI_SHARE_FILE_ROOT`. |

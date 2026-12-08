@@ -1,18 +1,19 @@
 // Explicit allowlist: never forward raw provider payloads, signatures, system prompts,
 // tool-result details, local session paths, or extension state (including owner keys).
-function text(value, limit = 24000) {
+// Rule 3: truncation appends the marker when it occurs.
+export function truncate(value, limit = 24000) {
   const s = String(value ?? '');
   return s.length > limit ? s.slice(0, limit) + '\n[truncated by pi-share-history]' : s;
 }
 function printable(value) {
-  try { return text(JSON.stringify(value, null, 2)); } catch { return '[unserializable]'; }
+  try { return truncate(JSON.stringify(value, null, 2)); } catch { return '[unserializable]'; }
 }
 // Blank-line separated, empty parts dropped, capped once at the end.
 function joined(parts) {
-  return text(parts.filter(part => part !== '').join('\n\n'));
+  return truncate(parts.filter(part => part !== '').join('\n\n'));
 }
 export function content(value) {
-  if (typeof value === 'string') return text(value);
+  if (typeof value === 'string') return truncate(value);
   if (!Array.isArray(value)) return '';
   return joined(value.flatMap(block => {
     // A tool call publishes as its own `tool` record, so it adds no message text.
@@ -37,9 +38,9 @@ export function messageRecord(message) {
     id: role === 'toolResult' ? `result:${message.toolCallId}` : `message:${role}:${message.timestamp}`,
     kind: role, timestamp: message.timestamp, model: message.model,
     label: message.toolName || message.customType || role,
-    text: role === 'bashExecution' ? text(`$ ${message.command}\n${message.output}`) : content(message.content ?? message.summary),
+    text: role === 'bashExecution' ? truncate(`$ ${message.command}\n${message.output}`) : content(message.content ?? message.summary),
     error: Boolean(message.isError || message.errorMessage),
-    errorMessage: message.errorMessage ? text(message.errorMessage) : undefined,
+    errorMessage: message.errorMessage ? truncate(message.errorMessage) : undefined,
   };
   const reasoning = role === 'assistant' ? thinking(message.content) : '';
   if (reasoning) record.thinking = reasoning;

@@ -1,10 +1,11 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { messageRecord, toolRecord } from './records.mjs';
+import { messageRecord, toolRecord, truncate } from './records.mjs';
 import { SnapshotError, canonicalLocator } from './snapshot.mjs';
 import { AdapterError, readSnapshot } from './adapters/https-source.mjs';
 import { AdapterError as FileAdapterError, readSnapshot as readFileSnapshot } from './adapters/file-source.mjs';
+import { writeSnapshot } from './adapters/file-destination.mjs';
 
 type Share = { id: string; ownerKey: string; url: string; server: string };
 // Rule 37: the source selection that `/share continue` accepts.
@@ -17,6 +18,7 @@ const SHARE_ID = /^[A-Za-z0-9_-]{32}$/;
 const IMPORT_RECORD_LIMIT = 2000;
 const IDLE_TIMEOUT_MS = 60000;
 const USAGE = 'Usage: continue [--from share|url|file] <share id, viewer URL, HTTPS snapshot URL, or local snapshot file>';
+const SAVE_USAGE = 'Usage: save';
 const FILE_KIND = 'file';
 
 // Rule 24: one bare share id, or the viewer URL under the service URL. A `#`
@@ -324,6 +326,77 @@ export default async function (pi: ExtensionAPI) {
       records: imported,
     });
   }
+  // Rules 41f and 41m: build the records with the record allowlist builders, in
+  // branch order. The save reads the branch at the command time and touches no
+  // live publish state, so it uses its own map instead of `pending`.
+  function savedRecords(context: ExtensionContext) {
+    const out = new Map<string, any>();
+    const branch = context.sessionManager.getBranch() as any[];
+    const results = new Map<string, any>();
+    for (const entry of branch) {
+      if (entry.type === 'message' && entry.message?.role === 'toolResult') results.set(entry.message.toolCallId, entry.message);
+    }
+    for (const entry of branch) {
+      if (entry.type === 'message') {
+        const message = entry.message;
+        const record = messageRecord(message);
+        if (record) out.set(record.id, record);
+        if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue;
+        for (const block of message.content) {
+          if (block.type !== 'toolCall') continue;
+          const result = results.get(block.id);
+          const tool = toolRecord({
+            type: result ? 'tool_execution_end' : 'tool_execution_start',
+            toolCallId: block.id, toolName: block.name, args: block.arguments,
+            result: result ? { content: result.content } : undefined, isError: Boolean(result?.isError),
+          });
+          out.set(tool.id, tool);
+        }
+      } else if (entry.type === 'compaction' || entry.type === 'branch_summary') {
+        // Rule 41f with record-format rule 3: the marker is appended when truncation occurs.
+        out.set(`entry:${entry.id}`, { id: `entry:${entry.id}`, kind: entry.type, timestamp: Date.parse(entry.timestamp), text: truncate(entry.summary), label: entry.type });
+      }
+    }
+    return [...out.values()];
+  }
+  // Rules 41 to 41n: `/share save` writes the current branch as one snapshot
+  // file under the source root. It publishes nothing, creates no share, and
+  // writes no owner entry. Rule 41k: it needs no service URL and no upload key.
+  async function saveSnapshot(action: string, context: ExtensionCommandContext) {
+    // Rule 41a: the command takes no argument.
+    if (action !== 'save') throw new Error(SAVE_USAGE);
+    // Rule 41b: the source root must be an absolute directory.
+    const root = fileRoot();
+    const sessionId = (context.sessionManager as any).getSessionId?.();
+    if (!sessionId) throw new Error('This Pi version cannot supply the Pi session id; nothing was saved');
+    const records = savedRecords(context);
+    const retrievedAt = new Date().toISOString();
+    // Rule 41e: the title is the working directory base name, a dash, and a
+    // timestamp. Rule 41g: `created` and `updated` come from the records, and
+    // equal `retrievedAt` when the branch holds no records.
+    const stamps = records.map((record: any) => record.timestamp).filter((value: any) => Number.isFinite(value));
+    const snapshot = {
+      version: 1,
+      session: { id: '', title: `${basename(String(context.cwd)).slice(0, 160)} — ${retrievedAt}` },
+      source: { kind: 'file', locator: '', retrievedAt },
+      created: stamps.length ? new Date(Math.min(...stamps)).toISOString() : retrievedAt,
+      updated: stamps.length ? new Date(Math.max(...stamps)).toISOString() : retrievedAt,
+      records,
+      limits: { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 },
+    };
+    let result;
+    try { result = await writeSnapshot(snapshot, { root, sessionId }); }
+    catch (error: any) {
+      if (error instanceof FileAdapterError || error instanceof SnapshotError) throw new Error(error.message);
+      throw error;
+    }
+    // Rule 41j: the report names the file and the import command. Rule 41n: a
+    // count over 2,000 names the import limit of rule 39f.
+    const limitNote = records.length > IMPORT_RECORD_LIMIT
+      ? ` The file holds ${records.length} records; /pishare continue imports at most ${IMPORT_RECORD_LIMIT}.`
+      : '';
+    context.ui.notify(`Saved ${result.locator} under the snapshot root. Import it with /pishare continue --from file ${result.locator}.${limitNote}`, 'info');
+  }
   // Rule 37: select the source adapter from the kind token before any read.
   async function continueFrom(argument: string, context: ExtensionCommandContext) {
     const source = continueSource(argument);
@@ -469,12 +542,15 @@ export default async function (pi: ExtensionAPI) {
   // Pi 1.5 reserves /share for its own command, so this extension answers to
   // /pishare there and to /share on older versions; both take the same actions.
   const shareCommand = {
-    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | continue [--from share|url|file] <locator>',
+    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | save | continue [--from share|url|file] <locator>',
     handler: async (args, context) => {
       ctx = context;
       const action = args.trim() || 'status';
       try {
         if (action === 'continue' || action.startsWith('continue ')) return await continueFrom(action.slice('continue'.length).trim(), context);
+        // Rule 20c: the save command is bound to the `file` destination adapter
+        // and its input holds no destination kind.
+        if (action === 'save' || action.startsWith('save ')) return await saveSnapshot(action, context);
         if (action === 'drafts on' || action === 'drafts off') {
           if (action === 'drafts off') {
             disableDrafts(); await flush();
@@ -511,7 +587,7 @@ export default async function (pi: ExtensionAPI) {
           if (action === 'delete') { share = undefined; pi.appendEntry(STATE, null); }
           status(); context.ui.notify(`Share ${action === 'delete' ? 'deleted' : 'revoked; use /pishare delete to remove stored data'}.`, 'info'); return;
         }
-        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|continue [--from share|url|file] <locator>');
+        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|save|continue [--from share|url|file] <locator>');
         if (!await context.ui.confirm('Publish current session publicly?', 'The current branch, prompts, model thinking, source code and tool output will be readable by anyone on the internet. There is no automatic secret redaction. System prompts, thinking signatures, images and internal metadata are omitted. Previously published history is retained.')) return;
         if (!share) {
           const key = process.env.PI_SHARE_KEY;

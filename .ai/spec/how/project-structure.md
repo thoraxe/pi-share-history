@@ -7,10 +7,11 @@ The repository is one npm package (`type: module`) that ships a Pi extension, a 
 | File/Directory | Key Symbols | Responsibility |
 |---|---|---|
 | `extension/index.ts` | default extension factory, `piHasBuiltInShare`, `detectPiHasBuiltInShare` | Registers share commands, captures session events, queues and flushes records, polls editor drafts, and persists owner state. |
-| `extension/records.mjs` | `content`, `messageRecord`, `toolRecord` | Allowlist mapping from Pi messages/tool events to publishable records, plus truncation. |
+| `extension/records.mjs` | `content`, `messageRecord`, `toolRecord`, `truncate` | Allowlist mapping from Pi messages/tool events to publishable records, plus truncation with the rule 3 marker. |
 | `extension/snapshot.mjs` | `validateSnapshot`, `canonicalLocator`, `mediaTypeOf` | Snapshot `v1` reader: version, field types, `limits`, record allowlist, record cap, and the canonical `https` locator. |
 | `extension/adapters/https-source.mjs` | `readSnapshot`, `AdapterError`, `__testTrust` | The `https` source adapter: one credential-free `GET`, HTTPS only, no redirect, 5 s timeout, 21 MiB cap, and one validated snapshot or one adapter error. |
 | `extension/adapters/file-source.mjs` | `readSnapshot`, `AdapterError`, `KNOWN_KINDS` | The `file` source adapter: one read-only open under the source root, symlink resolution, a 21 MiB cap, UTF-8 JSON, the known-kind check, and one validated snapshot or one adapter error. |
+| `extension/adapters/file-destination.mjs` | `writeSnapshot`, `savedSessionId` | The `file` destination adapter: the session id (or its digest), the rule 10 file name, validation before the write, and one atomic replace through a temporary file. |
 | `server/index.mjs` | `createService`, `SCHEMA_VERSION`, `migrations`, `applyMigrations`, `body`, `notify`, `publicDraft` | HTTP routing, auth, SQLite schema, versioned migrations and queries, SSE fan-out, draft TTL, quota enforcement, static asset serving. |
 | `web/app.js` | `refresh`, `renderTranscript`, `buildUnits`, `applyView`, `renderBody`, `renderDraft` | Directory and transcript rendering, Read/Advanced modes, tool groups, SSE-driven refresh, follow-live, search, Markdown toggle wiring. |
 | `web/markdown.js` | `window.PiMarkdown.render` | Marked + DOMPurify setup with escaped HTML, image placeholders, fixed tag/attribute allowlist. |
@@ -19,6 +20,7 @@ The repository is one npm package (`type: module`) that ships a Pi extension, a 
 | `web/style.css` | theme tokens, layout classes | Light/dark token sets keyed on `data-theme`, transcript layout, draft panel. |
 | `web/vendor/` | `marked.umd.js`, `purify.min.js`, licenses | Pinned third-party browser libraries committed for offline serving. |
 | `scripts/vendor-web.mjs` | copy loops | Reproduces `web/vendor/` from pinned devDependencies. |
+| `scripts/backup.mjs` | `backupInto`, CLI block | Operator backup: one consistent SQLite copy through `VACUUM INTO`. |
 | `test/*.test.mjs` | `node:test` cases | Service API, subpath routing, extension lifecycle, records, drafts, theme, Markdown, viewer modes. |
 | `compose.yaml`, `Dockerfile` | `history` service, volume `history-data` | Container build and localhost-bound deployment. |
 | `deploy/Caddyfile` | site block, legacy redirect | TLS termination and prefix-preserving reverse proxy template. |

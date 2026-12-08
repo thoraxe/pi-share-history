@@ -17,6 +17,7 @@
   },
   "scripts": {
     "start": "node server/index.mjs",
+    "backup": "node scripts/backup.mjs",
     "test": "node --test test/*.test.mjs",
     "vendor:web": "node scripts/vendor-web.mjs"
   },

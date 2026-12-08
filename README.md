@@ -36,7 +36,7 @@ pi
 
 **Always set `PI_SHARE_URL` explicitly for your deployment.** It must match the server's `PUBLIC_URL`, including any path prefix. Restart Pi after changing these variables. Keep the key private and avoid committing it to Git or putting it into shared shell configuration.
 
-To import a saved snapshot file with `/share continue --from file`, also set `PI_SHARE_FILE_ROOT` to an absolute directory path. The extension reads snapshot files only from that directory. It never writes there. This kind needs no `PI_SHARE_URL`.
+To save and import local snapshot files, also set `PI_SHARE_FILE_ROOT` to an absolute directory path. `/share save` writes the current branch as one snapshot file under that directory, and `/share continue --from file` reads snapshot files only from that directory. The `file` kind needs no `PI_SHARE_URL`.
 
 ### 3. Start sharing
 
@@ -62,6 +62,7 @@ After pair programming, use `/share stop` to stop live updates while keeping the
 | `/share delete` | Delete the hosted copy, not local Pi history |
 | `/share drafts on` | Opt in to sharing unsent editor text while live sharing |
 | `/share drafts off` | Disable draft previews and clear the current preview |
+| `/share save` | Write the current branch as one snapshot file under `PI_SHARE_FILE_ROOT`; it publishes nothing |
 | `/share continue [--from share\|url\|file] <locator>` | Build a new local session from a share id, a viewer link, an HTTPS snapshot URL, or a local snapshot file; it does not publish |
 
 Pi 1.5 and later ship their own `/share` command (Radius artifact or GitHub gist) and reserve the name for it. On those versions this extension registers **`/pishare`** instead, so read `/share` in the table above as `/pishare`. On older Pi both names work and a bare `/share` reports status. Actions and output are identical under either name.
@@ -73,6 +74,8 @@ Resuming Pi never automatically resumes publishing. Uploading again updates the 
 `/share continue --from url https://example.com/session.snapshot.v1.json` reads a snapshot `v1` document instead of a share. The document must use the `application/vnd.pi-share.snapshot.v1+json` media type and name its own URL as `source.locator`. The extension sends no credential, follows no redirect, stops after 5 seconds, and rejects a body above 21 MiB. `--from share <locator>` is the explicit form of the share import.
 
 `/share continue --from file <path>` reads a saved snapshot file under `PI_SHARE_FILE_ROOT`. A relative path resolves against that root. An absolute path must resolve inside it, and the file must sit directly in the root. The extension reads one regular file, read only, with a 21 MiB cap. It never writes to the file or the root. The import keeps the snapshot's `source.kind` and `source.locator`, so a snapshot that was saved from an `https` source keeps its origin. It rejects a snapshot whose kind is `share`, because that locator is a share id.
+
+`/share save` writes the current branch as one snapshot `v1` file named `<session id>.snapshot.v1.json` under `PI_SHARE_FILE_ROOT`. It takes no argument, needs no service URL and no upload key, and works offline. A re-save of the same session replaces the same file. The write goes through one temporary file in the root and renames it onto the target, so a failure leaves no partial file and changes no existing file. Nothing is published, no share is created, and no owner entry is written. The file holds only allowlisted record fields, so it contains no owner key, upload key, images, or signatures. A branch over 10,000 records is rejected with no file written. A saved file of 2,001 to 10,000 records still saves, but `/share continue --from file` imports at most 2,000 records, and the save report names that limit. Restore a saved session with `/share continue --from file <session id>.snapshot.v1.json`.
 
 ### Optional: share what you are typing
 
@@ -232,7 +235,15 @@ The service and the extension are released together. The HTTP API has no version
 
 ### Backups
 
-Stop the service briefly and copy its volume, or use a SQLite-aware backup tool. Do not copy only the `.sqlite` file from a running WAL database: acknowledged writes may remain in the `-wal` file. Keep backups off the server and test restores.
+The repository ships a dependency-free backup script that writes a consistent SQLite copy with `VACUUM INTO`, so acknowledged writes still sitting in the `-wal` file cannot be missed:
+
+```sh
+npm run backup -- /path/to/data-dir /path/to/backup.sqlite
+```
+
+The backup file must not exist yet; the script refuses to overwrite, so each run needs a new name (for example a date stamp). Run it on the service host while the service runs or after stopping it. Copy the backup file off the host, because a backup on the same machine is lost with it.
+
+To restore, stop the service, replace `history.sqlite` in the data directory with the backup file (delete the old `history.sqlite-wal` and `history.sqlite-shm` files), and start the service again. The service refuses a database written by a newer release, so restore a backup taken with the same or an older version. Do not copy only the `.sqlite` file of a running WAL database by hand. Test restores before you depend on them.
 
 ## Local development
 

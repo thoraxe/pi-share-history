@@ -65,7 +65,8 @@ Run the full suite. Report the count of pass and fail.
 4. Update the PR body or add a comment. Do not link a separate spec PR, because this PR holds the spec change. Use these sections: Summary, Rules implemented, Tests, Manual checks.
 5. List each rule number next to its code change and its test.
 6. Report the manual checks that need a browser. Unit tests cover rendering logic only.
-7. Add the `ready-to-merge` label and enable auto-merge (squash) only after an independent review round reports no P0 and no P1 findings. The definitions are in `.ai/spec/README.md`. Record each round in a PR comment. The last comment names each finding from every round with its outcome. It MUST end with the line "No P0 or P1 findings". A PR that holds spec text only MUST NOT get `ready-to-merge`.
+7. Run the implementation review round yourself. Do not ask the operator for permission; it is part of this workflow. Dispatch an independent reviewer agent that did not write the commits, with its model thinking level set to medium. Give it the PR, the implementation commit, the P0 and P1 definitions from `.ai/spec/README.md`, and the guardrails. It must not modify files, push, or label. Record each round in a PR comment. Fix the P0 and P1 findings and repeat the review until a round reports no P0 and no P1 findings. A pass by the author is not a review round. The final comment names each finding from every round with its outcome and MUST end with the line "No P0 or P1 findings".
+8. Add the `ready-to-merge` label and enable auto-merge (squash) only after a review round reports no P0 and no P1 findings. The definitions are in `.ai/spec/README.md`. A PR that holds spec text only MUST NOT get `ready-to-merge`.
 
 ## Guardrails
 

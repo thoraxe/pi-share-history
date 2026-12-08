@@ -55,7 +55,7 @@ Extension environment:
 
 - `PI_SHARE_URL` — service URL including any path prefix. It MUST equal the service `PUBLIC_URL`.
 - `PI_SHARE_KEY` — team upload key, sent as a Bearer token when creating a share.
-- `PI_SHARE_FILE_ROOT` — source root directory for `/share continue --from file`. It is optional. [DONE: #67]
+- `PI_SHARE_FILE_ROOT` — source root directory for the `file` kind. It holds the files that `/share continue --from file` reads and the files that `/share save` writes. It is optional. [DONE: #67]
 
 ## Constraints
 
@@ -69,3 +69,4 @@ Extension environment:
 | Ticket | Summary |
 |---|---|
 | #67 | Add `PI_SHARE_FILE_ROOT` for the `file` source kind. |
+| #72 | Add `/share save` to write a snapshot file under `PI_SHARE_FILE_ROOT`. |

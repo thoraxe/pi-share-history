@@ -74,9 +74,15 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 19a. A destination adapter MUST NOT change a snapshot record field. [PLANNED: #63]
 19b. A destination adapter that writes through the service API MUST keep each request body at or below 1 MiB, including the JSON envelope. It MUST send at most 200 records in a request. It MUST send `live: false` unless the publisher asked for a live share. [PLANNED: #63]
 19c. A destination adapter MUST report an adapter error when the saved owner entry holds no key for the share id. [PLANNED: #63]
+19d. A `file` destination adapter MUST write one snapshot to one file under the source root. The file name MUST be `<session id>.snapshot.v1.json`. The adapter MUST write one complete file and MUST NOT write a partial file. It MUST replace an existing file with the same name. It MUST create or change no other file under the root. [PLANNED: #72]
+19e. The `file` destination adapter MUST set `source.kind` to `file` and `source.locator` to the file name. It MUST set `session.id` from the local session identity. When that value does not match rule 3a, the adapter MUST use its SHA-256 hex digest. The value MUST be stable across saves of one session. Rule 3d does not apply to this adapter. [PLANNED: #72]
+19f. The `file` destination adapter MUST write inside the source root. It MUST NOT write through a symbolic link that leaves the root. [PLANNED: #72]
+19g. The `file` destination adapter MUST validate the snapshot before it writes. A snapshot that exceeds a limit in rule 8 MUST be an adapter error. The adapter MUST write no file. Rule 26 applies to the error. [PLANNED: #72]
+19h. A `file` destination adapter MUST NOT write a credential, an owner key, or an upload key to the file. It MUST NOT write an owner entry, an import marker, or a draft. Rules 15 and 16 apply. [PLANNED: #72]
 20. The extension MUST select an adapter from an explicit adapter kind. It MUST NOT infer the adapter from a URL scheme, host name, or path shape. `share-lifecycle.md` rule 37 defines the kind token and the grammar. [PLANNED: #63]
 20a. When a command serves more than one adapter kind, its input MUST hold the kind as a separate token or field. The command grammar defines the kind token. When the command defines a default kind, the input MAY omit the kind token. A command that rule 20 fixes to one adapter kind gets the kind from its command binding. The input holds no kind. The extension MUST NOT read the kind from the locator. [PLANNED: #63]
 20b. The `/share continue` command serves the `share`, `https`, and `file` source adapters. Its kind tokens are `share`, `url`, and `file`. `share-lifecycle.md` rule 37 defines the grammar and the default. [DONE: #67]
+20c. The `/share save` command serves the `file` destination adapter. Its input holds no destination kind. [PLANNED: #72]
 21. The extension MUST reject an unknown adapter kind before it sends a network request or reads a file. [PLANNED: #63]
 22. A source credential MUST apply only to the source origin. A destination credential MUST apply only to the destination origin. An adapter MUST NOT use the team upload key. [PLANNED: #63]
 23. An adapter MUST NOT send a credential to an origin other than the origin that owns the credential. It MUST NOT send a credential over plain HTTP, except to `localhost`, `127.0.0.1`, or `[::1]`. [PLANNED: #63]
@@ -119,6 +125,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 - Share destination: the destination locator is the share id and the credential is the per-share owner key. It applies only to the service origin.
 - File source root: the extension configuration entry `PI_SHARE_FILE_ROOT` holds an absolute directory path. The source root name is the configured value. A `file` locator is a bare file name directly under the source root. The `/share continue` command resolves a publisher path to that name.
 - `file` source read: one read of one regular file, no write, a 21 MiB cap, and UTF-8 JSON.
+- `file` destination write: one complete file named `<session id>.snapshot.v1.json` under the source root. The write adds no partial file and changes no other file. The write uses the source root `PI_SHARE_FILE_ROOT`.
 - Source locator form: rule 20 and `share-lifecycle.md` rule 24 define `share`. Rule 4e defines `file`. Rule 4g defines `https`. The Jira source ticket defines `jira`.
 - Destination locator form: rule 19 defines `share`. The adapter ticket defines the others.
 - Destination kinds in `v1`: `share`, plus the kinds that destination tickets define. The extension rejects a destination kind that no adapter provides.
@@ -144,5 +151,6 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 | #63 | Add canonical snapshot `v1`, the adapter boundary, and the credential broker boundary. |
 | #64 | Add the `https` source locator and the `https` source transport rules. |
 | #67 | Add the `file` source root and the `file` source transport rules. |
+| #72 | Add the `file` destination write and the `/share save` command. |
 
 The contract ships in #63. Adapter tickets #64 through #67 implement it and close these markers as `[DONE]`.

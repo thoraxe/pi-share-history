@@ -116,6 +116,26 @@ The publisher drives every state transition from inside Pi through a command. Th
 40d. Tests MUST assert that the import marker holds `sourceKind` `file`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. Tests MUST assert that the import does not publish or start an agent turn. [DONE: #67]
 40e. Tests MUST assert that the import writes no owner entry. Tests MUST assert that the snapshot `session.id` stays stable across two reads of one file. [DONE: #67]
 
+### Save a local snapshot
+
+41. `/share save` MUST write the current branch as one snapshot file under the source root. It MUST NOT publish, create a share, or write an owner entry. [PLANNED: #72]
+41a. `/share save` MUST take no argument. An argument MUST produce a usage error and MUST write no file. [PLANNED: #72]
+41b. When `PI_SHARE_FILE_ROOT` is not set, is not an absolute path, or does not name a directory, `/share save` MUST report an error. It MUST write no file. [PLANNED: #72]
+41c. The file name MUST be `<session id>.snapshot.v1.json`. The snapshot `source.kind` MUST be `file` and `source.locator` MUST equal the file name. [PLANNED: #72]
+41d. The extension MUST set `session.id` to the Pi session id. When that value does not match `snapshot-contract.md` rule 3a, it MUST use the SHA-256 hex digest of the value. The value MUST stay the same when the publisher saves the same session again. [PLANNED: #72]
+41e. The extension MUST set `session.title` to the current directory name and an ISO 8601 timestamp. It MUST cut the result to 200 characters. [PLANNED: #72]
+41f. The save MUST build `records` with `record-format.md` rules 1 and 2 only. The save MUST add no owner key, upload key, owner entry, import marker, draft, image data, signature, or local session path. [PLANNED: #72]
+41g. The extension MUST set `created` and `updated` from the record timestamps and `source.retrievedAt` to the save time. When `records` is empty, `created` and `updated` MUST equal `source.retrievedAt`. [PLANNED: #72]
+41h. A snapshot that exceeds a limit in `snapshot-contract.md` rules 6c and 8 MUST produce an error. The extension MUST NOT write a partial file and MUST NOT change an existing file. [PLANNED: #72]
+41i. `/share save` MUST replace an existing file with the same name with one complete file. It MUST create or change no other file under the source root. [PLANNED: #72]
+41j. On success `/share save` MUST report the file name and the `continue` command that imports it. [PLANNED: #72]
+41k. `/share save` MUST NOT require `PI_SHARE_URL` or `PI_SHARE_KEY`. [PLANNED: #72]
+41l. `/share save` MUST read the branch at the time of the command. A later change to the session MUST NOT change the file until the publisher saves again. [PLANNED: #72]
+42. Tests MUST use a temporary source root. Tests MUST cover a full save and a later import of that file. Tests MUST also cover a re-save, an unset source root, an empty branch, and an oversize snapshot. [PLANNED: #72]
+42a. Tests MUST assert that the file follows `snapshot-contract.md` rules 1 to 8. Tests MUST assert that `session.id` equals the Pi session id and stays the same across two saves. [PLANNED: #72]
+42b. Tests MUST assert that the save writes one file. Tests MUST assert that the file holds no owner key, import marker, draft, image data, signature, or local session path. Tests MUST assert that the save publishes nothing and writes no owner entry. [PLANNED: #72]
+42c. Tests MUST assert that an error writes no file and leaves an existing file byte-identical. [PLANNED: #72]
+
 ## Configuration Surface
 
 - `PI_SHARE_URL` — service base URL, including the prefix. HTTPS is required except on loopback.
@@ -124,6 +144,7 @@ The publisher drives every state transition from inside Pi through a command. Th
 - Import record limit: 2,000 records. It applies to every source kind.
 - `continue` source kinds: `share` (default), `url`, and `file`.
 - `PI_SHARE_FILE_ROOT` — the source root directory for the `file` kind. It MUST be an absolute path. A relative `file` locator resolves against it. The snapshot contract defines the locator form and the read rules.
+- Save filename pattern: `<session id>.snapshot.v1.json` under `PI_SHARE_FILE_ROOT`. `/share save` takes no locator.
 - Snapshot HTTPS trust: tests use a committed certificate and key. The test process trusts that certificate. The certificate MUST stay valid for at least 20 years after the commit date. Production accepts only a certificate that verifies.
 - Idle wait: 60 seconds, overridable for tests.
 - New session start: a Pi context capability. Tests supply a fake.
@@ -141,3 +162,4 @@ The publisher drives every state transition from inside Pi through a command. Th
 |---|---|
 | #64 | Continue from a generic HTTPS source URL with `--from share` and `--from url`. |
 | #67 | Continue from a local snapshot file with `--from file`. |
+| #72 | Save a local snapshot file with `/share save`. |

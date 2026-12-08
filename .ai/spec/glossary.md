@@ -50,7 +50,7 @@
 | **Attachment name** | The file name of a Jira attachment. |
 | **Snapshot** | A versioned JSON document that holds publishable records for transfer between adapters. Snapshot `v1` is the only format. |
 | **Branch order** | The order of the entries in the current Pi branch, from the first entry to the last. A saved snapshot keeps that order. |
-| **Branch capture** | The record build that walks the current branch and queues the records for upload. An explicit `start` or `upload` runs it. A live `session_tree` or `agent_settled` event also runs it. |
+| **Branch capture** | The record build that walks the current branch and queues the records for upload. |
 | **Save** | The `/share save` action. It writes the current branch as one snapshot file under the source root and publishes nothing. |
 | **Source adapter** | An extension module that reads a locator and returns one snapshot. |
 | **Destination adapter** | An extension module that accepts one snapshot and writes it to a destination. |

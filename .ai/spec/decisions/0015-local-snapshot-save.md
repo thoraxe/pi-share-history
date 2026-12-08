@@ -13,11 +13,7 @@ The service has no snapshot files and no export route. The snapshot contract fix
 
 ## Decision
 
-`/share save` reads the current branch and writes one snapshot `v1` file under `PI_SHARE_FILE_ROOT`. The command takes no argument. The file name is `<session id>.snapshot.v1.json`, which is the rule 10 form. The `session.id` is the Pi session id from the extension context.
-
-The snapshot names `source.kind: file` and `source.locator` equal to the file name, so the `file` source adapter accepts it and the locator check in rule 18q holds. The snapshot holds publishable records only, so it holds no owner key, import marker, or draft.
-
-The extension writes one complete file and replaces an existing file with the same name. It writes through a temporary file in the same root, then renames it. A failure writes no partial file and changes no existing file.
+`/share save` writes the current branch as one snapshot `v1` file named `<session id>.snapshot.v1.json` under `PI_SHARE_FILE_ROOT`. The snapshot names `source.kind: file` and a locator equal to the file name, so the `file` source adapter imports it.
 
 ## Consequences
 
@@ -25,6 +21,7 @@ The extension writes one complete file and replaces an existing file with the sa
 - `/share continue --from file <session id>.snapshot.v1.json` rebuilds the session. The existing source adapter, the import marker, and the record checks apply without change.
 - The save needs no service URL and no upload key. It works offline and while the service is gone.
 - A re-save of one session replaces the same file. The publisher needs no new name and no overwrite prompt.
+- The extension writes through a temporary file in the same root, then renames it. A failure writes no partial file and changes no existing file.
 - The Pi session id is stable for one session, so the file name and `session.id` are stable. Rule 3d does not apply to this adapter, because the adapter does not derive the id from the locator.
 - The save reads the branch at the command time. A later change does not change the file until the publisher saves again.
 - An empty branch writes a valid snapshot with no records. The import rejects it with rule 39g, so nothing is imported.

@@ -7,7 +7,7 @@ The repository is one npm package (`type: module`) that ships a Pi extension, a 
 | File/Directory | Key Symbols | Responsibility |
 |---|---|---|
 | `extension/index.ts` | default extension factory, `piHasBuiltInShare`, `detectPiHasBuiltInShare` | Registers share commands, captures session events, queues and flushes records, polls editor drafts, and persists owner state. |
-| `extension/records.mjs` | `content`, `messageRecord`, `toolRecord` | Allowlist mapping from Pi messages/tool events to publishable records, plus truncation. |
+| `extension/records.mjs` | `content`, `messageRecord`, `toolRecord`, `truncate` | Allowlist mapping from Pi messages/tool events to publishable records, plus truncation with the rule 3 marker. |
 | `extension/snapshot.mjs` | `validateSnapshot`, `canonicalLocator`, `mediaTypeOf` | Snapshot `v1` reader: version, field types, `limits`, record allowlist, record cap, and the canonical `https` locator. |
 | `extension/adapters/https-source.mjs` | `readSnapshot`, `AdapterError`, `__testTrust` | The `https` source adapter: one credential-free `GET`, HTTPS only, no redirect, 5 s timeout, 21 MiB cap, and one validated snapshot or one adapter error. |
 | `extension/adapters/file-source.mjs` | `readSnapshot`, `AdapterError`, `KNOWN_KINDS` | The `file` source adapter: one read-only open under the source root, symlink resolution, a 21 MiB cap, UTF-8 JSON, the known-kind check, and one validated snapshot or one adapter error. |

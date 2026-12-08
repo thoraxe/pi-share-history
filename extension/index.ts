@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { messageRecord, toolRecord } from './records.mjs';
+import { messageRecord, toolRecord, truncate } from './records.mjs';
 import { SnapshotError, canonicalLocator } from './snapshot.mjs';
 import { AdapterError, readSnapshot } from './adapters/https-source.mjs';
 import { AdapterError as FileAdapterError, readSnapshot as readFileSnapshot } from './adapters/file-source.mjs';
@@ -353,7 +353,8 @@ export default async function (pi: ExtensionAPI) {
           out.set(tool.id, tool);
         }
       } else if (entry.type === 'compaction' || entry.type === 'branch_summary') {
-        out.set(`entry:${entry.id}`, { id: `entry:${entry.id}`, kind: entry.type, timestamp: Date.parse(entry.timestamp), text: entry.summary.slice(0, 24000), label: entry.type });
+        // Rule 41f with record-format rule 3: the marker is appended when truncation occurs.
+        out.set(`entry:${entry.id}`, { id: `entry:${entry.id}`, kind: entry.type, timestamp: Date.parse(entry.timestamp), text: truncate(entry.summary), label: entry.type });
       }
     }
     return [...out.values()];

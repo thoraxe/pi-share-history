@@ -14,6 +14,11 @@ export const MAX_RECORD_BODY_BYTES = 20 * 1024 * 1024;
 // Rule 3a: the form of a session id that needs no digest.
 const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+// Test seam, like `__testTrust` in the `https` source adapter. When `write` is
+// true, the write of the temporary file fails, so a test drives the cleanup that
+// rule 19e requires. Production leaves it false.
+export const __testFail = { write: false };
+
 const inside = (root, target) => target === root || target.startsWith(root.endsWith(sep) ? root : root + sep);
 
 // Rules 19f and 41d: the session id is the local session identity, or its
@@ -82,7 +87,10 @@ export async function writeSnapshot(snapshot, { root, sessionId } = {}) {
   const temp = join(root, `.${name}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
   try {
     const handle = await open(temp, 'wx');
-    try { await handle.write(buffer); } finally { await handle.close(); }
+    try {
+      if (__testFail.write) throw new Error('injected write failure');
+      await handle.write(buffer);
+    } finally { await handle.close(); }
     await rename(temp, target);
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {});

@@ -1284,6 +1284,9 @@ test('share save writes one snapshot file under the source root and a later impo
         'message:user:100', 'message:assistant:200', 'tool:c1', 'result:c1', 'message:user:400', 'message:assistant:500', 'entry:k1',
       ]);
       assert.equal(snapshot.records[1].thinking, 'Reasoning');
+      // Rule 42a: the rule 8 sizes of the written file.
+      assert.ok(Buffer.byteLength(raw) <= 21 * 1024 * 1024);
+      assert.ok(snapshot.records.every(record => Buffer.byteLength(JSON.stringify(record)) <= 128 * 1024));
       // Rules 41f and 42b: no owner key, owner entry, import marker, draft,
       // image data, signature, or local session path.
       for (const secret of ['owner-secret', 'pi-share-history-owner-v1', 'pi-share-history-import-v1', 'sig-secret', 'pi-share-history-draft']) {
@@ -1458,4 +1461,63 @@ test('share save refuses a symbolic link that leaves the source root (19g, 42d)'
       });
     });
   } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+// Rule 41f with record-format rule 3: a long summary is truncated with the
+// marker, not silently cut.
+test('share save truncates a long summary with the truncation marker (41f, record-format 3)', async () => {
+  const branch = [{ type: 'compaction', id: 'k1', timestamp: '2026-12-01T00:00:00.000Z', summary: 's'.repeat(25000) }];
+  await withFileRoot(async root => {
+    await withExtensionSession(branch, async ({ command }) => {
+      await command('save');
+      const snapshot = JSON.parse(readFileSync(join(root, SAVE_NAME), 'utf8'));
+      const text = snapshot.records.find(record => record.id === 'entry:k1').text;
+      assert.equal(text.length, 24000 + '\n[truncated by pi-share-history]'.length);
+      assert.ok(text.endsWith('\n[truncated by pi-share-history]'));
+    });
+  });
+});
+
+// Rules 42 and 41h with snapshot-contract rule 8: an oversize snapshot fails on
+// the record-body budget, distinct from the record-count limit. 900 records of
+// 24,000 characters pass the per-record cap and the record count but exceed the
+// 20 MiB body budget while staying under the 21 MiB total.
+test('share save rejects an oversize snapshot over the record-body budget and writes no file (41h, 42, 42a)', async () => {
+  const branch = Array.from({ length: 900 }, (_, index) => ({
+    type: 'message', message: { role: 'user', timestamp: index + 1, content: 'a'.repeat(24000) },
+  }));
+  await withFileRoot(async root => {
+    await withExtensionSession(branch, async ({ command, current }) => {
+      await command('save');
+      const report = current().notifications.at(-1);
+      assert.equal(report.level, 'error');
+      assert.match(report.text, new RegExp(`file: ${SAVE_NAME}: the record bodies are \\d+ bytes; the limit is 20971520`));
+      assert.deepEqual(readdirSync(root), []);
+    });
+  });
+});
+
+// Rule 19e and 42c: a failed write removes the temporary file and leaves an
+// existing file byte-identical. The `__testFail` seam injects the failure after
+// the temporary file exists, so the cleanup path runs.
+test('share save removes the temporary file when the write fails (19e, 42c)', async () => {
+  const { __testFail } = await import('../extension/adapters/file-destination.mjs');
+  await withFileRoot(async root => {
+    await withExtensionSession(saveBranch(), async ({ command, current }) => {
+      const existing = 'previous contents';
+      writeFileSync(join(root, SAVE_NAME), existing);
+      __testFail.write = true;
+      try {
+        await command('save');
+      } finally {
+        __testFail.write = false;
+      }
+      const report = current().notifications.at(-1);
+      assert.equal(report.level, 'error');
+      assert.match(report.text, new RegExp(`file: ${SAVE_NAME}: the file cannot be written`));
+      // No temporary file stays behind and the existing file is byte-identical.
+      assert.deepEqual(readdirSync(root), [SAVE_NAME]);
+      assert.equal(readFileSync(join(root, SAVE_NAME), 'utf8'), existing);
+    });
+  });
 });

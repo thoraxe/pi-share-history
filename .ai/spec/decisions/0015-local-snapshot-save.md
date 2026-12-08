@@ -25,7 +25,7 @@ The service has no snapshot files and no export route. The snapshot contract fix
 - The Pi session id is stable for one session, so the file name and `session.id` are stable. Rule 3d does not apply to this adapter, because the adapter does not derive the id from the locator.
 - The save reads the branch at the command time. A later change does not change the file until the publisher saves again.
 - An empty branch writes a valid snapshot with no records. The import rejects it with rule 39g, so nothing is imported.
-- A branch of more than 2,000 records writes no file. The import rejects a larger file with rule 39f, so the import rejects no saved file for its record count.
+- A branch of more than 10,000 records writes no file. A saved file of 2,001 to 10,000 records imports no session, because rule 39f rejects a larger file. The save names that limit in its success report.
 - Rejected: `/share save <name>` with a free path. It needs a second path grammar, a name collision decision, and a rule 10 exception.
 - Rejected: `source.kind: share` for a published session. The `file` source kind rejects that kind, so the saved file could not be imported.
 - Rejected: a snapshot export route in the service. The service has no owner keys for other publishers, and the extension already holds the branch.

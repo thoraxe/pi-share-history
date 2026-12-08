@@ -19,7 +19,7 @@ Two gates. Do not skip one. One pull request carries both the approved spec and 
 1. An agent writes the spec commit.
 2. An independent reviewer agent reviews the spec commit. The reviewer did not write the commit and holds no authoring context. Record the review round in a pull request comment.
 3. The author fixes the P0 and P1 findings. Repeat steps 2 and 3 until a review round reports no P0 and no P1 findings. A pass by the author is not a review round.
-4. Stop. A human reviews the spec and applies the `spec-approved` label. An agent MUST NOT apply `spec-approved` and MUST NOT add `ready-to-merge`, enable auto-merge, or merge the pull request while it holds spec text only.
+4. Stop. A human reviews the spec and applies the `spec-approved` label. An agent MUST NOT apply `spec-approved` and MUST NOT add `ready-to-merge`, enable auto-merge, or merge the pull request while it holds spec text only. Exception: a pull request that only flips `[PLANNED]` markers to `[DONE]` for code that is already merged and tested needs no `spec-approved`.
 
 ### Implementation commit
 

@@ -138,7 +138,7 @@ async function withExtensionSession(branch, run, options = {}) {
     };
     const ctx = {
       cwd: '/tmp/project',
-      sessionManager: { getBranch: () => entries },
+      sessionManager: { getBranch: () => entries, getSessionId: () => options.sessionId ?? 'ext-session-1' },
       ui,
       isIdle: () => session.idle,
       waitForIdle: () => { session.waited = true; return options.waitForIdle ? options.waitForIdle(session) : Promise.resolve(); },
@@ -1235,4 +1235,227 @@ test('continue --from file needs no PI_SHARE_URL and the grammar reads the rest 
       if (previous === undefined) delete process.env.PI_SHARE_URL; else process.env.PI_SHARE_URL = previous;
     }
   });
+});
+
+// Rules 41 to 41n: `/share save` writes the current branch as one snapshot file
+// under the source root. The fake session id is `ext-session-1`, so the rule 10
+// file name is `ext-session-1.snapshot.v1.json`.
+function saveBranch() {
+  return [
+    { type: 'message', message: { role: 'user', timestamp: 100, content: 'First prompt' } },
+    { type: 'message', message: { role: 'assistant', timestamp: 200, content: [
+      { type: 'thinking', thinking: 'Reasoning', signature: 'sig-secret' },
+      { type: 'text', text: 'First answer' },
+      { type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'pwd' } },
+    ] } },
+    { type: 'message', message: { role: 'toolResult', toolCallId: 'c1', timestamp: 300, content: [{ type: 'text', text: '/tmp/project' }] } },
+    { type: 'message', message: { role: 'user', timestamp: 400, content: 'Second prompt' } },
+    { type: 'message', message: { role: 'assistant', timestamp: 500, content: [{ type: 'text', text: 'Second answer' }] } },
+    { type: 'custom', customType: OWNER, data: { id: 'x'.repeat(32), ownerKey: 'owner-secret', url: 'http://localhost:1/s/x', server: 'http://localhost:1' } },
+    { type: 'compaction', id: 'k1', timestamp: '2026-12-01T00:00:00.000Z', summary: 'Compacted history' },
+  ];
+}
+const SAVE_NAME = 'ext-session-1.snapshot.v1.json';
+
+test('share save writes one snapshot file under the source root and a later import reads it (41, 41c, 41f, 41g, 41i, 41j, 41m, 42, 42a, 42b)', async () => {
+  await withFileRoot(async root => {
+    await withExtensionSession(saveBranch(), async ({ command, current, sessions, base }) => {
+      await command('save');
+      // Rules 41c and 42b: exactly one file, named by the session id.
+      assert.deepEqual(readdirSync(root), [SAVE_NAME]);
+      const raw = readFileSync(join(root, SAVE_NAME), 'utf8');
+      const snapshot = JSON.parse(raw);
+      // Rules 42a: the rule 1 fields, the rule 2 version, the rule 3 session.
+      assert.deepEqual(Object.keys(snapshot).sort(), ['created', 'limits', 'records', 'session', 'source', 'updated', 'version']);
+      assert.equal(snapshot.version, 1);
+      assert.equal(snapshot.session.id, 'ext-session-1');
+      assert.match(snapshot.session.title, /^project — \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      // Rule 41c: the source names the file.
+      assert.equal(snapshot.source.kind, 'file');
+      assert.equal(snapshot.source.locator, SAVE_NAME);
+      assert.match(snapshot.source.retrievedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      // Rule 41g: created and updated come from the record timestamps.
+      assert.equal(snapshot.created, new Date(100).toISOString());
+      assert.equal(new Date(snapshot.updated).toISOString(), snapshot.updated);
+      assert.ok(new Date(snapshot.updated).getTime() >= 500, 'updated covers the last record');
+      // Rule 41m and 42a: the rule 7a limits and the branch order.
+      assert.deepEqual(snapshot.limits, { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 });
+      assert.deepEqual(snapshot.records.map(record => record.id), [
+        'message:user:100', 'message:assistant:200', 'tool:c1', 'result:c1', 'message:user:400', 'message:assistant:500', 'entry:k1',
+      ]);
+      assert.equal(snapshot.records[1].thinking, 'Reasoning');
+      // Rules 41f and 42b: no owner key, owner entry, import marker, draft,
+      // image data, signature, or local session path.
+      for (const secret of ['owner-secret', 'pi-share-history-owner-v1', 'pi-share-history-import-v1', 'sig-secret', 'pi-share-history-draft']) {
+        assert.equal(raw.includes(secret), false, secret);
+      }
+      // Rules 41 and 42b: nothing is published and no owner entry is written.
+      // The branch holds a decoy owner entry, so the save must add none.
+      assert.equal(current().entries.filter(entry => entry.customType === OWNER).length, 1);
+      assert.equal(current().entries.length, saveBranch().length);
+      const directory = await fetch(base + '/api/shares').then(r => r.json());
+      assert.equal(directory.length, 0);
+      // Rule 41j: the report names the file and the continue command.
+      const report = current().notifications.at(-1);
+      assert.equal(report.level, 'info');
+      assert.ok(report.text.includes(SAVE_NAME));
+      assert.ok(report.text.includes(`continue --from file ${SAVE_NAME}`));
+      // Rule 42: a later import of that file.
+      await command(`continue --from file ${SAVE_NAME}`);
+      assert.equal(sessions.length, 2);
+      assert.equal(current().entries[0].data.sourceKind, 'file');
+      assert.equal(current().entries[0].data.sourceUrl, SAVE_NAME);
+      assert.equal(current().entries[1].message.content[0].text, 'First prompt');
+      // Rules 41i and 42a: a re-save replaces the same file, and the id is stable.
+      const before = readFileSync(join(root, SAVE_NAME));
+      await command('save');
+      assert.deepEqual(readdirSync(root), [SAVE_NAME]);
+      const again = JSON.parse(readFileSync(join(root, SAVE_NAME), 'utf8'));
+      assert.equal(again.session.id, 'ext-session-1');
+      assert.equal(again.source.locator, SAVE_NAME);
+      assert.notEqual(before, readFileSync(join(root, SAVE_NAME)));
+      // Rule 41l and 42d: a later branch change leaves the saved file unchanged.
+      const frozen = readFileSync(join(root, SAVE_NAME));
+      sessions[0].entries.push({ type: 'message', message: { role: 'user', timestamp: 900, content: 'After the save' } });
+      assert.deepEqual(readFileSync(join(root, SAVE_NAME)), frozen);
+    });
+  });
+});
+
+test('share save needs no PI_SHARE_URL or PI_SHARE_KEY (41k, 42d)', async () => {
+  await withFileRoot(async root => {
+    const previous = { url: process.env.PI_SHARE_URL, key: process.env.PI_SHARE_KEY };
+    try {
+      await withExtensionSession(saveBranch(), async ({ command }) => {
+        delete process.env.PI_SHARE_URL;
+        delete process.env.PI_SHARE_KEY;
+        await command('save');
+        assert.deepEqual(readdirSync(root), [SAVE_NAME]);
+      });
+    } finally {
+      if (previous.url === undefined) delete process.env.PI_SHARE_URL; else process.env.PI_SHARE_URL = previous.url;
+      if (previous.key === undefined) delete process.env.PI_SHARE_KEY; else process.env.PI_SHARE_KEY = previous.key;
+    }
+  });
+});
+
+test('share save rejects an extra argument and a bad source root with no file (41a, 41b, 42d)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-file-root-'));
+  const file = join(dir, 'not-a-dir');
+  writeFileSync(file, 'x');
+  const previous = process.env.PI_SHARE_FILE_ROOT;
+  try {
+    await withFileRoot(async root => {
+      await withExtensionSession(saveBranch(), async ({ command, current }) => {
+        await command('save extra');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.match(current().notifications.at(-1).text, /Usage: save/);
+        assert.deepEqual(readdirSync(root), []);
+        for (const configure of [() => delete process.env.PI_SHARE_FILE_ROOT, () => { process.env.PI_SHARE_FILE_ROOT = 'relative/dir'; }, () => { process.env.PI_SHARE_FILE_ROOT = file; }]) {
+          configure();
+          await command('save');
+          assert.equal(current().notifications.at(-1).level, 'error');
+          assert.match(current().notifications.at(-1).text, /PI_SHARE_FILE_ROOT/);
+          assert.deepEqual(readdirSync(root), []);
+        }
+      });
+    });
+  } finally {
+    if (previous === undefined) delete process.env.PI_SHARE_FILE_ROOT; else process.env.PI_SHARE_FILE_ROOT = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('share save rejects a branch over 10,000 records and writes no file (41h, 41n, 42, 42c)', async () => {
+  const branch = Array.from({ length: 10001 }, (_, index) => ({
+    type: 'message', message: { role: 'user', timestamp: index + 1, content: `line ${index}` },
+  }));
+  await withFileRoot(async root => {
+    await withExtensionSession(branch, async ({ command, current }) => {
+      // Rule 42c: an existing file stays byte-identical and no temporary file stays behind.
+      const decoy = 'previous contents';
+      writeFileSync(join(root, SAVE_NAME), decoy);
+      await command('save');
+      const report = current().notifications.at(-1);
+      assert.equal(report.level, 'error');
+      assert.match(report.text, new RegExp(`file: ${SAVE_NAME}: the snapshot holds 10001 records; this reader accepts 10000`));
+      assert.equal(readFileSync(join(root, SAVE_NAME), 'utf8'), decoy);
+      assert.deepEqual(readdirSync(root), [SAVE_NAME]);
+    });
+  });
+});
+
+test('share save succeeds over 2,000 records and names the import limit (41n, 42d)', async () => {
+  const branch = Array.from({ length: 2001 }, (_, index) => ({
+    type: 'message', message: { role: 'user', timestamp: index + 1, content: `line ${index}` },
+  }));
+  await withFileRoot(async root => {
+    await withExtensionSession(branch, async ({ command, current }) => {
+      await command('save');
+      const report = current().notifications.at(-1);
+      assert.equal(report.level, 'info');
+      assert.match(report.text, /holds 2001 records; \/pishare continue imports at most 2000/);
+      assert.deepEqual(readdirSync(root), [SAVE_NAME]);
+      const snapshot = JSON.parse(readFileSync(join(root, SAVE_NAME), 'utf8'));
+      assert.equal(snapshot.records.length, 2001);
+    });
+  });
+});
+
+test('share save digests a Pi session id that fails rule 3a and keeps it stable (41d, 42a, 42d)', async () => {
+  await withFileRoot(async root => {
+    await withExtensionSession(saveBranch(), async ({ command }) => {
+      await command('save');
+    }, { sessionId: 'a session id with spaces and !' });
+  });
+  await withFileRoot(async root => {
+    const options = { sessionId: 'a session id with spaces and !' };
+    await withExtensionSession(saveBranch(), async ({ command }) => {
+      await command('save');
+      await command('save');
+      const names = readdirSync(root);
+      assert.equal(names.length, 1);
+      assert.match(names[0], /^[0-9a-f]{64}\.snapshot\.v1\.json$/);
+      const snapshot = JSON.parse(readFileSync(join(root, names[0]), 'utf8'));
+      assert.equal(snapshot.session.id, names[0].replace('.snapshot.v1.json', ''));
+    }, options);
+  });
+});
+
+test('share save writes an empty branch as a valid snapshot (41g, 42)', async () => {
+  await withFileRoot(async root => {
+    await withExtensionSession([], async ({ command }) => {
+      await command('save');
+      const snapshot = JSON.parse(readFileSync(join(root, SAVE_NAME), 'utf8'));
+      assert.deepEqual(snapshot.records, []);
+      assert.equal(snapshot.created, snapshot.source.retrievedAt);
+      assert.equal(snapshot.updated, snapshot.source.retrievedAt);
+    });
+  });
+});
+
+// Rule 19g and 42d: a save never writes through a symbolic link that leaves the
+// source root. Windows needs a privilege for this call, so the test skips when
+// the platform refuses.
+test('share save refuses a symbolic link that leaves the source root (19g, 42d)', async (t) => {
+  const outside = mkdtempSync(join(tmpdir(), 'pi-file-outside-'));
+  try {
+    const target = join(outside, 'target.json');
+    writeFileSync(target, 'outside contents');
+    await withFileRoot(async root => {
+      try { symlinkSync(target, join(root, SAVE_NAME)); }
+      catch (error) {
+        if (error.code === 'EPERM' || error.code === 'EACCES') return t.skip(`the platform refuses a symbolic link: ${error.code}`);
+        throw error;
+      }
+      await withExtensionSession(saveBranch(), async ({ command, current }) => {
+        await command('save');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.match(current().notifications.at(-1).text, /resolves outside the source root/);
+        // The link target is unchanged.
+        assert.equal(readFileSync(target, 'utf8'), 'outside contents');
+        assert.equal(readdirSync(root).length, 1);
+      });
+    });
+  } finally { rmSync(outside, { recursive: true, force: true }); }
 });

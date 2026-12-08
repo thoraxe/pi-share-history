@@ -146,3 +146,14 @@ test('the file source reports a source root that is missing or relative (18k)', 
   await assert.rejects(readSnapshot('a.json', {}), /source root is missing or is not an absolute path/);
   await assert.rejects(readSnapshot('a.json', { root: 'relative/dir' }), /source root is missing or is not an absolute path/);
 });
+
+// Rules 18r and 40f: the adapter keeps `session.id` from the file. It derives
+// nothing, so an id that no source identity would produce survives the read.
+test('the file source keeps session.id from the file (18r, 40f)', async (t) => {
+  const root = sourceRoot(t);
+  const name = write(root, 'kept.json', snapshotFor('kept.json', undefined, {
+    session: { id: 'kept-from-file', title: 'Kept' },
+  }));
+  const read = await readSnapshot(name, { root });
+  assert.equal(read.session.id, 'kept-from-file');
+});

@@ -9,6 +9,7 @@ A record is one published unit of transcript: a message, a tool execution, a not
 1. Every record MUST have `id` (string, <= 200 chars), `kind` (string), and `timestamp`.
 2. A record MAY include `model`, `label`, `text`, `thinking`, `error`, `errorMessage`, `status`, and `parent`.
 3. `text` and `thinking` MUST be truncated to 24,000 characters and append `\n[truncated by pi-share-history]` when truncation occurs.
+3a. Rule 3 MUST apply to compaction and branch summaries. This includes branch capture and the Save. [DONE: #74]
 4. Record ids MUST be stable across retries so the same logical record upserts rather than duplicates.
 
 ### Identity conventions
@@ -50,4 +51,4 @@ A record is one published unit of transcript: a message, a tool execution, a not
 
 | Ticket | Summary |
 |---|---|
-| — | No planned changes recorded. |
+| #74 | Compaction and branch summaries follow rule 3 truncation. |

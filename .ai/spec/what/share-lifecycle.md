@@ -129,7 +129,7 @@ The publisher drives every state transition from inside Pi through a command. Th
 41g. The extension MUST set `created` and `updated` from the record timestamps and `source.retrievedAt` to the save time. When `records` is empty, `created` and `updated` MUST equal `source.retrievedAt`. [PLANNED: #72]
 41h. A snapshot that exceeds a limit in `snapshot-contract.md` rules 6 and 8 MUST produce an error. The extension MUST NOT write a partial file and MUST NOT change an existing file. [PLANNED: #72]
 41i. A re-save MUST replace the existing file with one complete file. The save MUST create or change no other file under the source root, except one temporary file that it renames onto the target file. [PLANNED: #72]
-41j. On success `/share save` MUST report the file name and the `continue` command that imports it. [PLANNED: #72]
+41j. On success `/share save` MUST report the file name and the `continue` command for that file name. [PLANNED: #72]
 41k. `/share save` MUST NOT require `PI_SHARE_URL` or `PI_SHARE_KEY`. [PLANNED: #72]
 41l. `/share save` MUST read the branch at the time of the command. A later change to the session MUST NOT change the file until the publisher saves again. [PLANNED: #72]
 41m. The save MUST emit only the `snapshot-contract.md` rule 1 fields. It MUST set `limits` to the rule 7a values. It MUST write `records` in branch order. [PLANNED: #72]

@@ -59,7 +59,7 @@ Extension environment:
 - `PI_SHARE_KEY` — team upload key, sent as a Bearer token when creating a share.
 - `PI_SHARE_FILE_ROOT` — source root directory for the `file` kind. It holds the files that `/share continue --from file` reads. [DONE: #67]
 - `PI_SHARE_FILE_ROOT` also holds the files that `/share save` writes. [DONE: #72]
-- `PI_SHARE_JIRA_SITE` — the Jira site URL, an absolute HTTPS URL with no path. The `jira` kind reads attachments from this site. [PLANNED: #65]
+- `PI_SHARE_JIRA_SITE` — the Jira site URL, an absolute HTTPS URL that holds no path, query string, fragment, or user info. The `jira` kind reads attachments from this site. [PLANNED: #65]
 - `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable. The `jira` kind starts it for each read. [PLANNED: #65]
 
 ## Constraints

@@ -64,7 +64,7 @@
 | **Loopback** | `localhost`, `127.0.0.1`, or `[::1]`. |
 | **Credential broker** | A local CLI process that holds a credential and returns source content or a write result. The adapter never receives the credential. |
 | **Broker result** | The JSON object that a broker prints to standard output. A Jira source result holds `ok`, `issueKey`, `attachmentName`, `retrievedAt`, and `content`, or `ok` and `error`. |
-| **Ticket URL** | The `/browse/<issue key>` URL of a Jira issue. It MAY hold a fragment that names the attachment. |
+| **Ticket URL** | The `/browse/<issue key>` URL of a Jira issue. It MAY hold a fragment that names the attachment. The fragment text is the exact attachment name. |
 | **Candidate attachment** | A Jira attachment whose name ends in `.snapshot.v1.json`. A ticket that names no attachment MUST hold exactly one candidate. |
 | **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |
 | **Source content** | The data that a source provides before the adapter maps it to a snapshot. |

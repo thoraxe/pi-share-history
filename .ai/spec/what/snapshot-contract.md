@@ -142,7 +142,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 - Destination kinds in `v1`: `share`, plus the kinds that destination tickets define. The extension rejects a destination kind that no adapter provides.
 - Configuration entry names: the adapter ticket defines each name.
 - Credential broker: a local CLI process. The broker owns its credential. The adapter starts it without a shell.
-- Jira source read: one broker call with one argument, a 5-second broker stop, and no credential from the adapter. `PI_SHARE_JIRA_SITE` holds the site URL. `PI_SHARE_JIRA_BROKER` holds the broker path.
+- Jira source read: one broker call with one argument, a 5-second broker stop, and no credential from the adapter. `PI_SHARE_JIRA_SITE` holds the site URL and holds no path, query string, fragment, or user info. `PI_SHARE_JIRA_BROKER` holds the broker path.
 
 ## Constraints
 

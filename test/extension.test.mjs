@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import extension, { continueSource, piHasBuiltInShare, shareIdFromArgument } from '../extension/index.ts';
 import { messageRecord, toolRecord } from '../extension/records.mjs';
 import { __testTrust } from '../extension/adapters/https-source.mjs';
+import { __testTimeout } from '../extension/adapters/jira-source.mjs';
 import { createService } from '../server/index.mjs';
 
 const suffix = '\n[truncated by pi-share-history]';
@@ -70,6 +71,59 @@ async function withFileRoot(run, configure = root => root) {
   try { await run(dir); }
   finally {
     if (previous === undefined) delete process.env.PI_SHARE_FILE_ROOT; else process.env.PI_SHARE_FILE_ROOT = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Rules 44 to 44d: the fake broker replaces a live Jira instance. The helper
+// configures the Jira site, the broker path, and the fake broker behavior,
+// then restores every entry after the test. The tests start the fake through
+// `process.execPath` with `NODE_OPTIONS=--import`, so one shell-free spawn
+// works on every platform (rule 29f).
+const JIRA_FIXTURE = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'jira-broker.mjs')).href;
+const JIRA_SITE = 'https://jira.example.test';
+const JIRA_TOKEN = 'fake-broker-token-secret';
+const JIRA_ENV = ['PI_SHARE_JIRA_SITE', 'PI_SHARE_JIRA_BROKER', 'NODE_OPTIONS', 'PI_SHARE_FAKE_BROKER_MODE', 'PI_SHARE_FAKE_BROKER_CONTENT', 'PI_SHARE_FAKE_BROKER_CANDIDATE', 'PI_SHARE_FAKE_BROKER_ERROR', 'PI_SHARE_FAKE_BROKER_LOG', 'PI_SHARE_FAKE_BROKER_TOKEN'];
+
+// The attachment body the fake broker returns. The adapter rebuilds the
+// session and the source from the broker result, so these fields are ignored.
+function jiraContent(records = [{ id: 'r1', kind: 'user', timestamp: 1, text: 'hello' }], overrides = {}) {
+  return {
+    version: 1,
+    session: { id: 'jira-content', title: 'Jira content' },
+    source: { kind: 'jira', locator: 'ignored', retrievedAt: '2026-12-03T10:00:00.000Z' },
+    created: '2026-12-03T09:00:00.000Z',
+    updated: '2026-12-03T09:30:00.000Z',
+    records,
+    limits: { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 },
+    ...overrides,
+  };
+}
+async function withJira(setup, run) {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-jira-'));
+  const contentPath = join(dir, 'content.json');
+  writeFileSync(contentPath, JSON.stringify(setup.content ?? jiraContent()));
+  const log = join(dir, 'broker.log');
+  const previous = new Map(JIRA_ENV.map(name => [name, process.env[name]]));
+  process.env.PI_SHARE_JIRA_SITE = JIRA_SITE;
+  process.env.PI_SHARE_JIRA_BROKER = process.execPath;
+  process.env.NODE_OPTIONS = `--import ${JIRA_FIXTURE}`;
+  process.env.PI_SHARE_FAKE_BROKER_MODE = setup.mode ?? 'ok';
+  process.env.PI_SHARE_FAKE_BROKER_CONTENT = contentPath;
+  process.env.PI_SHARE_FAKE_BROKER_LOG = log;
+  process.env.PI_SHARE_FAKE_BROKER_TOKEN = JIRA_TOKEN;
+  if (setup.candidate !== undefined) process.env.PI_SHARE_FAKE_BROKER_CANDIDATE = setup.candidate;
+  if (setup.error !== undefined) process.env.PI_SHARE_FAKE_BROKER_ERROR = setup.error;
+  try {
+    await run({
+      log,
+      brokerStarted: () => existsSync(log),
+      readBrokerLog: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : []),
+    });
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -399,7 +453,7 @@ test('continue accepts one share id or the viewer URL under the service URL (24,
     id.slice(0, 31),
     'not a share',
     '',
-  ]) assert.throws(() => shareIdFromArgument(argument, base), /Usage: continue \[--from share\|url\|file\]/, argument);
+  ]) assert.throws(() => shareIdFromArgument(argument, base), /Usage: continue \[--from share\|url\|file\|jira\]/, argument);
 });
 
 test('continue imports a share as a local session with the marker, roles, order, and text only (24, 26, 29-34, 35)', async () => {
@@ -523,7 +577,7 @@ test('continue rejects a bad argument, a foreign origin, a missing service URL, 
     ]) {
       await command(action);
       assert.equal(current().notifications.at(-1).level, 'error', action);
-      assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\|file\]/, action);
+      assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\|file\|jira\]/, action);
     }
     assert.equal(sessions.length, 1);
 
@@ -799,10 +853,10 @@ test('the continue grammar takes an explicit source kind before any request (37,
   assert.deepEqual(continueSource('--from url https://example.test/a.json'), { kind: 'url', locator: 'https://example.test/a.json' });
   // Rule 37a: any other token count is a usage error.
   for (const argument of ['', '   ', '--from', '--from url', '--from url a b', 'a b']) {
-    assert.throws(() => continueSource(argument), /Usage: continue \[--from share\|url\|file\]/, argument);
+    assert.throws(() => continueSource(argument), /Usage: continue \[--from share\|url\|file\|jira\]/, argument);
   }
   // Rule 37c: an unknown kind is a usage error that names the kind.
-  assert.throws(() => continueSource('--from jira https://example.test/a.json'), /Unknown source kind "jira"/);
+  assert.throws(() => continueSource('--from ftp https://example.test/a.json'), /Unknown source kind "ftp"/);
 });
 
 test('continue --from share <id> imports the same session as the bare form (37d)', async () => {
@@ -911,7 +965,7 @@ test('continue --from url rejects a bad locator with a usage error and sends no 
       ]) {
         await command(`continue --from url ${locator}`);
         assert.equal(current().notifications.at(-1).level, 'error', locator);
-        assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\|file\]/, locator);
+        assert.match(current().notifications.at(-1).text, /Usage: continue \[--from share\|url\|file\|jira\]/, locator);
         assert.equal(sessions.length, 1, locator);
       }
       // Rule 38a: a rejected locator sends no request and holds no credential.
@@ -924,7 +978,7 @@ test('continue rejects an unknown kind and a bad token count without a request (
   const endpoint = await serveSnapshot((req, res, reply) => reply.json(snapshotFor(endpoint.locator, [])));
   try {
     await withExtensionSession([], async ({ command, current, sessions }) => {
-      for (const action of [`continue --from jira ${endpoint.locator}`, 'continue --from url', `continue --from url ${endpoint.locator} extra`]) {
+      for (const action of [`continue --from ftp ${endpoint.locator}`, 'continue --from url', `continue --from url ${endpoint.locator} extra`]) {
         await command(action);
         assert.equal(current().notifications.at(-1).level, 'error', action);
         assert.match(current().notifications.at(-1).text, /Usage: continue/, action);
@@ -1534,4 +1588,206 @@ test('share save removes the temporary file when the write fails (19e, 42c)', as
       assert.equal(readFileSync(join(root, SAVE_NAME), 'utf8'), existing);
     });
   });
+});
+
+// Rules 43 to 44f: `/share continue --from jira` reads one attachment through
+// the fake broker and replaces the session, or reports an error and creates no
+// session. The tests never reach a live Jira instance (rule 44).
+const JIRA_LOCATOR = 'https://jira.example.test/browse/PROJ-1';
+
+test('continue --from jira imports a named attachment with the source marker and text only (43, 43d, 43g, 43j, 43k, 43l, 44, 44d, 44e)', async () => {
+  const records = [
+    { id: 'r1', kind: 'user', timestamp: 1, text: 'First prompt' },
+    { id: 'r2', kind: 'assistant', timestamp: 2, text: 'First answer' },
+    { id: 'r3', kind: 'tool', timestamp: 3, text: '{"command":"ls"}' },
+    { id: 'r4', kind: 'user', timestamp: 4, text: '   ' },
+    { id: 'r5', kind: 'assistant', timestamp: 5, text: 'Second answer' },
+  ];
+  await withJira({ content: jiraContent(records) }, async (jira) => {
+    await withExtensionSession([], async ({ base, command, current, sessions }) => {
+      // Rule 43d: this kind needs no PI_SHARE_URL.
+      delete process.env.PI_SHARE_URL;
+      await command('continue --from jira https://jira.example.test/browse/PROJ-1#report.snapshot.v1.json');
+      assert.equal(sessions.length, 2, 'the import replaces the session once');
+      const branch = current().entries;
+      // Rules 30d and 44e: the marker is first and names the source kind and locator.
+      assert.equal(branch[0].type, 'custom');
+      assert.equal(branch[0].customType, IMPORT);
+      assert.equal(branch[0].data.sourceKind, 'jira');
+      assert.equal(branch[0].data.sourceUrl, 'PROJ-1/report.snapshot.v1.json');
+      assert.equal(branch[0].data.shareUrl, undefined);
+      assert.match(branch[0].data.importedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      assert.equal(new Date(branch[0].data.importedAt).toISOString(), branch[0].data.importedAt);
+      // Rules 43k and 43l: roles kept in order, other kinds text-only, empty text skipped.
+      const imported = branch.slice(1);
+      assert.deepEqual(imported.map(entry => entry.type), ['message', 'message', 'custom_message', 'message']);
+      assert.deepEqual(imported.map(entry => entry.type === 'message' ? entry.message.content[0].text : entry.content), [
+        'First prompt', 'First answer', '{"command":"ls"}', 'Second answer',
+      ]);
+      // Rule 32b: every custom message carries the source URL.
+      assert.equal(imported[2].customType, 'PROJ-1/report.snapshot.v1.json');
+      // Rules 33b, 34, 34a, and 44e: no agent turn, no publish, no owner entry.
+      assert.deepEqual(current().sent, []);
+      assert.equal(branch.some(entry => entry.customType === OWNER), false);
+      // Rule 44d: the import sends no request to the service.
+      assert.deepEqual(await fetch(base + '/api/shares').then(r => r.json()), []);
+      // Rules 29f and 44d: one broker call, the locator as the one argument, no credential.
+      assert.deepEqual(jira.readBrokerLog(), [['PROJ-1/report.snapshot.v1.json']]);
+      assert.equal(JSON.stringify(jira.readBrokerLog()).includes(JIRA_TOKEN), false);
+      assert.equal(JSON.stringify(branch).includes(JIRA_TOKEN), false);
+      assert.equal(JSON.stringify(branch).includes('extension-test-team-key-at-least-24-characters'), false);
+      // Rule 30f: status names the source.
+      await command('status');
+      assert.ok(current().notifications.at(-1).text.includes('Source: PROJ-1/report.snapshot.v1.json'));
+    });
+  });
+});
+
+test('continue --from jira resolves one candidate and keeps a percent-encoded fragment literal (43b, 44)', async () => {
+  await withJira({ candidate: 'unique.snapshot.v1.json' }, async (jira) => {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      // Rule 18u: without a fragment the broker resolves the unique candidate.
+      await command('continue --from jira https://jira.example.test/browse/PROJ-1');
+      assert.equal(sessions.length, 2);
+      assert.equal(current().entries[0].data.sourceUrl, 'PROJ-1/unique.snapshot.v1.json');
+      assert.deepEqual(jira.readBrokerLog(), [['PROJ-1']]);
+      // Rule 43b: the fragment name is the exact text after the first `#` and is never percent-decoded.
+      await command('continue --from jira https://jira.example.test/browse/PROJ-1#literal%20name.snapshot.v1.json');
+      assert.equal(sessions.length, 3);
+      assert.equal(current().entries[0].data.sourceUrl, 'PROJ-1/literal%20name.snapshot.v1.json');
+      assert.deepEqual(jira.readBrokerLog().at(-1), ['PROJ-1/literal%20name.snapshot.v1.json']);
+    });
+  });
+});
+
+test('continue --from jira reports broker failures and creates no session (18u, 43g, 44, 44a, 44c)', async () => {
+  const cases = [
+    ['an ambiguous ticket', 'the ticket holds 2 candidate attachments'],
+    ['a missing ticket', 'the ticket is missing'],
+    ['a missing attachment', 'the attachment is missing'],
+    ['an authentication failure', 'the broker is not authenticated'],
+    ['a ticket with no candidate', 'the ticket holds no candidate attachment'],
+  ];
+  await withExtensionSession([], async ({ command, current, sessions }) => {
+    for (const [name, error] of cases) {
+      await withJira({ mode: 'fail', error }, async () => {
+        await command('continue --from jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error', name);
+        assert.match(current().notifications.at(-1).text, new RegExp(`the broker reported: ${error}`), name);
+        assert.equal(sessions.length, 1, name);
+        assert.deepEqual(current().entries, [], name);
+      });
+    }
+  });
+});
+
+test('continue --from jira rejects malformed broker output with no session (18w, 44c)', async () => {
+  await withExtensionSession([], async ({ command, current, sessions }) => {
+    for (const mode of ['not-json', 'array', 'wrong-type', 'missing-field', 'wrong-issue', 'wrong-attachment', 'nonzero']) {
+      await withJira({ mode }, async () => {
+        await command('continue --from jira https://jira.example.test/browse/PROJ-1#report.snapshot.v1.json');
+        assert.equal(current().notifications.at(-1).level, 'error', mode);
+        assert.equal(sessions.length, 1, mode);
+        assert.deepEqual(current().entries, [], mode);
+      });
+    }
+    // Rule 29f: a broker that does not exit is stopped after the timeout.
+    __testTimeout.ms = 200;
+    try {
+      await withJira({ mode: 'hang' }, async () => {
+        await command('continue --from jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.match(current().notifications.at(-1).text, /did not exit within 200 ms/);
+        assert.equal(sessions.length, 1);
+        assert.deepEqual(current().entries, []);
+      });
+    } finally { __testTimeout.ms = undefined; }
+  });
+});
+
+test('continue --from jira reports content failures and creates no session (18y, 43h, 43i, 44a)', async () => {
+  await withExtensionSession([], async ({ command, current, sessions }) => {
+    const cases = [
+      ['an unknown snapshot version', { content: jiraContent(undefined, { version: 9 }) }, /version is 9; this reader supports version 1/],
+      ['a content body that is not a snapshot', { content: { foo: 1 } }, /version is missing; this reader supports version 1/],
+      ['an oversized content body', { mode: 'huge' }, /larger than 22020096 bytes/],
+      ['a record count over the limit', {
+        content: jiraContent(Array.from({ length: 2001 }, (_, index) => ({ id: `r${index}`, kind: 'user', timestamp: index, text: `line ${index}` }))),
+      }, /holds 2001 records.*2000/],
+      ['no non-empty record text', { content: jiraContent([{ id: 'r1', kind: 'user', timestamp: 1, text: '   ' }]) }, /holds no text to import/],
+    ];
+    for (const [name, setup, pattern] of cases) {
+      await withJira(setup, async () => {
+        await command('continue --from jira https://jira.example.test/browse/PROJ-1#report.snapshot.v1.json');
+        assert.equal(current().notifications.at(-1).level, 'error', name);
+        assert.match(current().notifications.at(-1).text, pattern, name);
+        assert.equal(sessions.length, 1, name);
+        assert.deepEqual(current().entries, [], name);
+      });
+    }
+  });
+});
+
+test('continue --from jira requires a valid site URL and broker path and starts no broker (43e, 43f, 44b)', async () => {
+  await withJira({}, async (jira) => {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      const sites = [undefined, 'http://jira.example.test', 'jira.example.test', 'https://jira.example.test/browse', 'https://jira.example.test?x=1', 'https://jira.example.test#frag', 'https://user:pw@jira.example.test'];
+      for (const site of sites) {
+        if (site === undefined) delete process.env.PI_SHARE_JIRA_SITE; else process.env.PI_SHARE_JIRA_SITE = site;
+        await command('continue --from jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error', String(site));
+        assert.match(current().notifications.at(-1).text, /PI_SHARE_JIRA_SITE/, String(site));
+        assert.equal(sessions.length, 1, String(site));
+        assert.equal(jira.brokerStarted(), false, String(site));
+      }
+      process.env.PI_SHARE_JIRA_SITE = JIRA_SITE;
+      for (const broker of [undefined, 'relative/broker.mjs']) {
+        if (broker === undefined) delete process.env.PI_SHARE_JIRA_BROKER; else process.env.PI_SHARE_JIRA_BROKER = broker;
+        await command('continue --from jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error', String(broker));
+        assert.match(current().notifications.at(-1).text, /PI_SHARE_JIRA_BROKER/, String(broker));
+        assert.equal(sessions.length, 1, String(broker));
+        assert.equal(jira.brokerStarted(), false, String(broker));
+      }
+    });
+  });
+});
+
+test('continue --from jira rejects other locator forms with no session and no broker start (43b, 43c, 44b)', async () => {
+  await withJira({}, async (jira) => {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      const locators = [
+        'https://other.example.test/browse/PROJ-1',
+        'https://jira.example.test:8443/browse/PROJ-1',
+        'https://jira.example.test/browse/PROJ-1?x=1',
+        'https://jira.example.test/browse/proj-1',
+        'https://jira.example.test/browse/PROJ-1/',
+        'https://jira.example.test/issues/PROJ-1',
+        'https://user:pw@jira.example.test/browse/PROJ-1',
+        'http://jira.example.test/browse/PROJ-1',
+        'PROJ-1',
+        'not a url',
+        'https://jira.example.test/browse/PROJ-1#bad/name',
+        'https://jira.example.test/browse/PROJ-1#..',
+        'https://jira.example.test/browse/PROJ-1#',
+      ];
+      for (const locator of locators) {
+        await command(`continue --from jira ${locator}`);
+        assert.equal(current().notifications.at(-1).level, 'error', locator);
+        assert.match(current().notifications.at(-1).text, /Usage: continue|site origin/, locator);
+        assert.equal(sessions.length, 1, locator);
+        assert.deepEqual(current().entries, [], locator);
+        assert.equal(jira.brokerStarted(), false, locator);
+      }
+    });
+  });
+});
+
+test('the jira grammar reads the remainder of the argument and rejects an unknown kind (37, 37a, 43a)', () => {
+  assert.deepEqual(continueSource(`--from jira ${JIRA_LOCATOR}`), { kind: 'jira', locator: JIRA_LOCATOR });
+  assert.deepEqual(continueSource(`  --from   jira   ${JIRA_LOCATOR}  `), { kind: 'jira', locator: JIRA_LOCATOR });
+  for (const argument of ['--from jira', '--from jira   ']) {
+    assert.throws(() => continueSource(argument), /Usage: continue/, argument);
+  }
+  assert.throws(() => continueSource('--from jirax https://example.test/'), /Unknown source kind "jirax"/);
 });

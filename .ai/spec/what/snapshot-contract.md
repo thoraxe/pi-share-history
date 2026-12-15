@@ -14,7 +14,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 3c. When the source is a share, `session.id` MUST equal the share id and `session.title` MUST equal the share title. [PLANNED: #63]
 3d. For a source other than a share, the source adapter MUST derive `session.id` from the source identity. When that value does not match rule 3a, the adapter MUST use its SHA-256 hex digest. The value MUST be stable across retrievals. For an `https` source, the source identity is the request URL without a credential, query string, or fragment. `session.id` is not a secret. [PLANNED: #63]
 3e. For a source other than a share, the source adapter MUST derive `session.title` from the source. It MUST truncate the title to 200 characters. [PLANNED: #63]
-3f. For a `jira` source, the source identity is the configured site URL, the issue key, and the attachment name. For a `file` source, the source identity is the configured source root name and the file name. Join the parts with a newline in the listed order. The digest is over the UTF-8 bytes of that string. [PLANNED: #63]
+3f. For a `jira` source, the source identity is the configured site origin, the issue key, and the attachment name. For a `file` source, the source identity is the configured source root name and the file name. Join the parts with a newline in the listed order. The digest is over the UTF-8 bytes of that string. [PLANNED: #63]
 4. `source` MUST be an object with `kind`, `locator`, and `retrievedAt`. [DONE: #63]
 4a. A source adapter MUST set `source.kind` to one of `share`, `https`, `jira`, or `file`. `v1` defines these four kinds. A later ticket adds a kind to this list and does not change `version`. [PLANNED: #63]
 4b. `source.locator` MUST identify the source content. It MUST NOT contain a credential, a query string, or a fragment. A signature is a credential. The adapter MAY add query parameters to a request. It MUST NOT store them in the locator. [DONE: #63]
@@ -23,6 +23,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 4e. For a `file` source, `source.locator` MUST be a file name with no directory, relative to a configured source root. It MUST NOT contain `/` or `\`, an absolute path, or a home directory. It MUST NOT be `.` or `..`. [DONE: #63]
 4f. For a `share` source and destination, the locator is the share id. [PLANNED: #63]
 4g. For an `https` source, `source.locator` MUST be the request URL in canonical form. The canonical form is an absolute URL with a host and the `https` scheme. It holds a lower-case scheme and host, and no default port. It MUST NOT hold user info, a query string, or a fragment. [DONE: #64]
+4h. For a `jira` source, `source.locator` MUST hold the issue key, a `/`, and the attachment name. The issue key MUST match `[A-Z][A-Z0-9]+-[0-9]+`. The attachment name MUST be a bare file name. It MUST NOT contain `/` or `\`. It MUST NOT be `.` or `..`. [DONE: #65]
 5. `created` MUST be the ISO 8601 form of the earliest record `timestamp`. `updated` MUST be the ISO 8601 form of the latest record `timestamp`. `updated` MUST NOT copy the service `updated` value. [DONE: #63]
 5a. When `records` is empty, `created` and `updated` MUST both equal `source.retrievedAt`. [DONE: #63]
 6. `records` MUST be an array of 0 to 10,000 record objects in transcript order. For a share, transcript order MUST be the order the service stores records. [DONE: #63]
@@ -71,6 +72,14 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 18p. The `file` source adapter MUST parse the file as UTF-8 JSON. A file that is not UTF-8, not JSON, or not an object MUST be an adapter error. [DONE: #67]
 18q. The `file` source adapter MUST accept a snapshot with a known `source.kind`. It MUST keep `source.kind`, `source.locator`, and `source.retrievedAt` from the file. When `source.kind` is `file`, it MUST reject a `source.locator` that is not the file name. [DONE: #67]
 18r. The `file` source adapter MUST keep `session.id` from the file. Rule 3d does not apply to this adapter. [DONE: #72]
+18s. The `jira` source adapter MUST read through the credential broker in rules 29 to 30. It MUST NOT send an HTTP request to Jira. It MUST send no credential. [DONE: #65]
+18t. The `jira` source adapter MUST accept a locator that holds the issue key, or the rule 4h form. It MUST pass that locator to the broker as the one argument of rule 29f. [DONE: #65]
+18u. The `jira` broker MUST resolve the attachment. When the locator names an attachment, the broker MUST read that attachment. When the locator holds only the issue key, the broker MUST select the unique candidate attachment. It MUST report an error when the ticket holds no candidate or more than one candidate. It MUST also report an error for a missing ticket, a missing attachment, or an authentication failure. [DONE: #65]
+18v. The `jira` broker MUST print one JSON object to standard output. On success, the object MUST hold `ok` true, `issueKey`, `attachmentName`, `retrievedAt`, and `content`. On failure, it MUST hold `ok` false and `error`. `content` MUST be the attachment body as one JSON object. `retrievedAt` MUST follow rule 4c. [DONE: #65]
+18w. The `jira` source adapter MUST treat the broker result as untrusted under rule 30. It MUST reject a result that is not one JSON object, that holds a missing required field, or that holds a wrong field type. It MUST reject a broker exit status other than zero. It MUST reject a result with `ok` false. Each rejection MUST become the adapter error of rule 26. [DONE: #65]
+18x. The `jira` source adapter MUST reject a broker result whose `issueKey` differs from the locator issue key. When the locator names an attachment, it MUST reject an `attachmentName` that differs from that name. The `attachmentName` MUST satisfy rule 4h. [DONE: #65]
+18y. The `jira` source adapter MUST validate `content` as a snapshot under rules 6, 6a, 6b, 8, and 11 to 16a. It MUST reject content that exceeds a limit. It MUST NOT return a partial snapshot. It MUST build the returned snapshot from the content records. It MUST set `source.kind` to `jira` and `source.locator` to the rule 4h form. It MUST set `source.retrievedAt` from the broker result. [DONE: #65]
+18z. The `jira` source adapter MUST derive `session.id` under rules 3d and 3f. For the rule 3f identity, it MUST use the configured site origin. It MUST NOT keep `session.id` from the content. It MUST set `session.title` to the issue key, a colon, a space, and the attachment name. It MUST apply rules 3e, 5, 5a, and 7a. [DONE: #65]
 19. A destination adapter MUST accept a destination locator, one snapshot, and an optional destination credential. It MUST return one result or one error. The result MUST hold `locator` and the boolean `ok`. For the service, the destination locator is the share id and the destination credential is the share owner key. [PLANNED: #63]
 19a. A destination adapter MUST NOT change a snapshot record field. [PLANNED: #63]
 19b. A destination adapter that writes through the service API MUST keep each request body at or below 1 MiB, including the JSON envelope. It MUST send at most 200 records in a request. It MUST send `live: false` unless the publisher asked for a live share. [PLANNED: #63]
@@ -83,7 +92,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 19i. A `file` destination adapter MUST NOT write a credential, an owner key, or an upload key to the file. It MUST NOT write an owner entry, an import marker, or a draft. Rules 15 and 16 apply. [DONE: #72]
 20. The extension MUST select an adapter from an explicit adapter kind. It MUST NOT infer the adapter from a URL scheme, host name, or path shape. `share-lifecycle.md` rule 37 defines the kind token and the grammar. [DONE: #63]
 20a. When a command serves more than one adapter kind, its input MUST hold the kind as a separate token or field. The command grammar defines the kind token. When the command defines a default kind, the input MAY omit the kind token. A command that rule 20 fixes to one adapter kind gets the kind from its command binding. The input holds no kind. The extension MUST NOT read the kind from the locator. [DONE: #63]
-20b. The `/share continue` command serves the `share`, `https`, and `file` source adapters. Its kind tokens are `share`, `url`, and `file`. `share-lifecycle.md` rule 37 defines the grammar and the default. [DONE: #67]
+20b. The `/share continue` command serves the `share`, `https`, `file`, and `jira` source adapters. Its kind tokens are `share`, `url`, `file`, and `jira`. `share-lifecycle.md` rule 37 defines the grammar and the default. [DONE: #65]
 20c. The `/share save` command serves the `file` destination adapter. Its input holds no destination kind. [DONE: #72]
 21. The extension MUST reject an unknown adapter kind before it sends a network request or reads a file. [DONE: #63]
 22. A source credential MUST apply only to the source origin. A destination credential MUST apply only to the destination origin. An adapter MUST NOT use the team upload key. [PLANNED: #63]
@@ -99,14 +108,14 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 ### Credential broker
 
 29. The `jira` source and destination adapters MUST use a local process broker. Another adapter MAY use a broker instead of a source credential or a destination credential. The broker MUST apply rules 23, 23a, and 24 to its own requests. The broker's test suite covers those rules. The broker does not ship inside the extension package, and it returns broker output, not a snapshot. [PLANNED: #63]
-29a. The broker MUST run on the publisher machine. The broker MUST hold its own credential. [PLANNED: #63]
-29b. The adapter MUST NOT receive the broker credential. [PLANNED: #63]
-29c. An adapter MUST NOT implement an interactive login or OAuth flow. [PLANNED: #63]
+29a. The broker MUST run on the publisher machine. The broker MUST hold its own credential. [DONE: #63]
+29b. The adapter MUST NOT receive the broker credential. [DONE: #63]
+29c. An adapter MUST NOT implement an interactive login or OAuth flow. [DONE: #63]
 29d. The broker MUST return source content or a write result. A source adapter MUST map broker output to snapshot `v1`. [PLANNED: #63]
-29e. A missing or unauthenticated broker MUST be an adapter error. The adapter MUST NOT prompt for a credential. [PLANNED: #63]
-29f. The adapter MUST start the broker without a shell. It MUST pass the locator as one argument. It MUST take the broker path from configuration. The adapter MUST stop the broker after 5 seconds and MUST report an adapter error. [PLANNED: #63]
+29e. A missing or unauthenticated broker MUST be an adapter error. The adapter MUST NOT prompt for a credential. [DONE: #63]
+29f. The adapter MUST start the broker without a shell. It MUST pass the locator as one argument. It MUST take the broker path from configuration. The adapter MUST stop the broker after 5 seconds and MUST report an adapter error. [DONE: #63]
 29g. A destination adapter MUST pass the snapshot to the broker as JSON on standard input. The broker MUST return one write result or one error. The write result MUST hold a boolean `ok`. The adapter MUST map the write result to the rule 19 result. A zero exit status without a result MUST be an adapter error. A broker error MUST become the adapter error in rule 26. [PLANNED: #63]
-30. The adapter MUST treat broker output as untrusted. It MUST validate the shape of broker output before it maps the output to a snapshot or a result. [PLANNED: #63]
+30. The adapter MUST treat broker output as untrusted. It MUST validate the shape of broker output before it maps the output to a snapshot or a result. [DONE: #63]
 31. Tests MUST cover each adapter kind, a version mismatch, and a record field outside the allowlist. Tests MUST cover an unknown top-level field, an unknown kind, and a missing broker. Tests MUST assert that a snapshot holds no configured source credential or destination credential in any field name or field value. [PLANNED: #63]
 31a. Tests MUST cover a redirect, a foreign origin, and plain HTTP to a non-loopback origin. Tests MUST assert that an unknown kind causes no request and no file read. Tests MUST assert that malformed broker output becomes an adapter error. Tests MUST assert that a source adapter fails on an oversize source with no partial snapshot. Tests MUST assert that a reader applies its own limits and names both versions. [PLANNED: #63]
 31b. Tests MUST cover an empty snapshot, the `created` and `updated` derivation, the filename form, and a wrong `limits` type. Tests MUST cover the ISO 8601 `Z` form, unique record ids, and a stable derived `session.id`. Tests MUST assert that an adapter does not receive the broker credential. Tests MUST cover a zero exit status without a broker result and the rule 19b batch split. [PLANNED: #63]
@@ -128,11 +137,12 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 - File source root: the extension configuration entry `PI_SHARE_FILE_ROOT` holds an absolute directory path. The source root name is the configured value. A `file` locator is a bare file name directly under the source root. The `/share continue` command resolves a publisher path to that name.
 - `file` source read: one read of one regular file, no write, a 21 MiB cap, and UTF-8 JSON.
 - `file` destination write: one complete file named `<session id>.snapshot.v1.json` under the source root. The write adds no partial file and changes no other file, except one temporary file that it renames onto the target file. The write uses the source root `PI_SHARE_FILE_ROOT`.
-- Source locator form: rule 20 and `share-lifecycle.md` rule 24 define `share`. Rule 4e defines `file`. Rule 4g defines `https`. The Jira source ticket defines `jira`.
+- Source locator form: rule 20 and `share-lifecycle.md` rule 24 define `share`. Rule 4e defines `file`. Rule 4g defines `https`. Rule 4h defines `jira`.
 - Destination locator form: rule 19 defines `share`. Rule 19d defines `file`. The adapter ticket defines the others.
 - Destination kinds in `v1`: `share`, plus the kinds that destination tickets define. The extension rejects a destination kind that no adapter provides.
 - Configuration entry names: the adapter ticket defines each name.
 - Credential broker: a local CLI process. The broker owns its credential. The adapter starts it without a shell.
+- Jira source read: one broker call with one argument, a 5-second broker stop, and no credential from the adapter. `PI_SHARE_JIRA_SITE` holds the site URL and holds no path, query string, fragment, or user info. `PI_SHARE_JIRA_BROKER` holds the broker path.
 
 ## Constraints
 
@@ -154,5 +164,6 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 | #64 | Add the `https` source locator and the `https` source transport rules. |
 | #67 | Add the `file` source root and the `file` source transport rules. |
 | #72 | Add the `file` destination write and the `/share save` command. |
+| #65 | Add the `jira` source locator, the `jira` broker contract, and the `jira` source transport rules. |
 
 The contract ships in #63. Adapter tickets #64 through #72 implement it and close these markers as `[DONE]`.

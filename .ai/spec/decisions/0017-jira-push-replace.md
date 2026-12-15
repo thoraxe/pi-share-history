@@ -13,7 +13,7 @@ The adapter holds no Atlassian credential, so only the broker can list, delete, 
 
 ## Decision
 
-The broker replaces. A push deletes an existing attachment with the same name on the target ticket, then uploads the new snapshot as one attachment. After a successful write, the ticket holds exactly one attachment with that name. The order of the delete and the upload is a broker concern. Other attachments on the ticket stay unchanged.
+The broker replaces. The broker deletes an existing attachment with the same name on the ticket before it uploads the new snapshot. After a successful write, the ticket holds exactly one attachment with that name. Other attachments on the ticket stay unchanged.
 
 ## Consequences
 

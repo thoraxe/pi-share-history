@@ -5,11 +5,12 @@ import { messageRecord, toolRecord, truncate } from './records.mjs';
 import { SnapshotError, canonicalLocator } from './snapshot.mjs';
 import { AdapterError, readSnapshot } from './adapters/https-source.mjs';
 import { AdapterError as FileAdapterError, readSnapshot as readFileSnapshot } from './adapters/file-source.mjs';
+import { AdapterError as JiraAdapterError, readSnapshot as readJiraSnapshot } from './adapters/jira-source.mjs';
 import { writeSnapshot } from './adapters/file-destination.mjs';
 
 type Share = { id: string; ownerKey: string; url: string; server: string };
 // Rule 37: the source selection that `/share continue` accepts.
-type ContinueSource = { kind: 'share' | 'url' | 'file'; locator: string };
+type ContinueSource = { kind: 'share' | 'url' | 'file' | 'jira'; locator: string };
 // Rule 30d: a non-share import marker names the source kind and the source URL.
 type ImportMarker = { shareUrl: string; importedAt: string } | { sourceKind: string; sourceUrl: string; importedAt: string };
 const STATE = 'pi-share-history-owner-v1';
@@ -17,9 +18,10 @@ const IMPORT = 'pi-share-history-import-v1';
 const SHARE_ID = /^[A-Za-z0-9_-]{32}$/;
 const IMPORT_RECORD_LIMIT = 2000;
 const IDLE_TIMEOUT_MS = 60000;
-const USAGE = 'Usage: continue [--from share|url|file] <share id, viewer URL, HTTPS snapshot URL, or local snapshot file>';
+const USAGE = 'Usage: continue [--from share|url|file|jira] <share id, viewer URL, HTTPS snapshot URL, local snapshot file, or Jira ticket URL>';
 const SAVE_USAGE = 'Usage: save';
 const FILE_KIND = 'file';
+const JIRA_KIND = 'jira';
 
 // Rule 24: one bare share id, or the viewer URL under the service URL. A `#`
 // fragment is dropped by URL parsing and one trailing slash is ignored.
@@ -54,6 +56,13 @@ export function continueSource(argument: string): ContinueSource {
     const locator = (/^--from\s+file(?:\s+([\s\S]*))?$/.exec(text)?.[1] ?? '').trim();
     if (!locator) throw new Error(USAGE);
     return { kind: FILE_KIND, locator };
+  }
+  // Rule 43a: the `jira` kind reads the locator as the remainder of the argument.
+  // Rule 43b: an empty locator is a usage error.
+  if (tokens[1] === JIRA_KIND) {
+    const locator = (/^--from\s+jira(?:\s+([\s\S]*))?$/.exec(text)?.[1] ?? '').trim();
+    if (!locator) throw new Error(USAGE);
+    return { kind: JIRA_KIND, locator };
   }
   // Rule 37a: exactly three tokens follow the `--from` form.
   if (tokens.length !== 3) throw new Error(USAGE);
@@ -93,6 +102,48 @@ function fileNameOf(root: string, locator: string): string {
 function urlLocator(locator: string): string {
   try { return canonicalLocator(locator); }
   catch (error: any) { throw new Error(`${error?.message || error}. ${USAGE}`); }
+}
+
+// Rule 43e: the configured Jira site must be an absolute HTTPS URL that holds
+// no path, query string, fragment, or user info.
+function jiraSite(): URL {
+  const configured = process.env.PI_SHARE_JIRA_SITE;
+  if (!configured) throw new Error('Set PI_SHARE_JIRA_SITE to the Jira site URL, for example https://jira.example.com');
+  let site: URL;
+  try { site = new URL(configured); } catch { throw new Error('PI_SHARE_JIRA_SITE must be an absolute HTTPS URL'); }
+  if (site.protocol !== 'https:') throw new Error('PI_SHARE_JIRA_SITE must use the https scheme');
+  if (site.username || site.password || site.search || site.hash) throw new Error('PI_SHARE_JIRA_SITE must hold no query string, fragment, or user info');
+  if (site.pathname !== '/') throw new Error('PI_SHARE_JIRA_SITE must hold no path');
+  return site;
+}
+
+// Rule 43f: the configured broker path must be an absolute path.
+function jiraBroker(): string {
+  const configured = process.env.PI_SHARE_JIRA_BROKER;
+  if (!configured) throw new Error('Set PI_SHARE_JIRA_BROKER to the absolute path of the Jira broker executable');
+  if (!isAbsolute(configured)) throw new Error('PI_SHARE_JIRA_BROKER must be an absolute path');
+  return configured;
+}
+
+// Rules 43b and 43c: the locator is an HTTPS `<site origin>/browse/<issue key>`
+// URL with an optional fragment that names the attachment. The fragment name is
+// the exact text after the first `#` and is never percent-decoded. A rejected
+// locator is a usage error, so the extension starts no broker.
+function jiraTicket(locator: string, site: URL): { issueKey: string; attachmentName?: string } {
+  const text = String(locator ?? '').trim();
+  let ticket: URL;
+  try { ticket = new URL(text); } catch { throw new Error(USAGE); }
+  if (ticket.protocol !== 'https:' || ticket.username || ticket.password || ticket.search) throw new Error(USAGE);
+  if (ticket.origin !== site.origin) throw new Error(`The Jira ticket URL must use the site origin ${site.origin}. ${USAGE}`);
+  const issueKey = /^\/browse\/([A-Z][A-Z0-9]+-[0-9]+)$/.exec(ticket.pathname)?.[1];
+  if (!issueKey) throw new Error(USAGE);
+  let attachmentName: string | undefined;
+  const hashAt = text.indexOf('#');
+  if (hashAt !== -1) {
+    attachmentName = text.slice(hashAt + 1);
+    if (!attachmentName || attachmentName === '.' || attachmentName === '..' || attachmentName.includes('/') || attachmentName.includes('\\')) throw new Error(USAGE);
+  }
+  return { issueKey, attachmentName };
 }
 
 // Rules 31 and 33: only the record text and its role travel. Pi stores an
@@ -397,11 +448,36 @@ export default async function (pi: ExtensionAPI) {
       : '';
     context.ui.notify(`Saved ${result.locator} under the snapshot root. Import it with /pishare continue --from file ${result.locator}.${limitNote}`, 'info');
   }
+  // Rules 43 to 43l: read one snapshot through the `jira` source adapter, then
+  // apply the same record checks as the url kind. Rules 43d and 44d: this kind
+  // needs no PI_SHARE_URL and sends no request to the service.
+  async function continueFromJira(locator: string, context: ExtensionCommandContext) {
+    const site = jiraSite();
+    const broker = jiraBroker();
+    const { issueKey, attachmentName } = jiraTicket(locator, site);
+    // Rule 43g: the adapter locator holds the issue key and the fragment name.
+    const adapterLocator = attachmentName ? `${issueKey}/${attachmentName}` : issueKey;
+    let snapshot: any;
+    try { snapshot = await readJiraSnapshot(adapterLocator, { broker, siteOrigin: site.origin }); }
+    catch (error: any) {
+      if (error instanceof JiraAdapterError || error instanceof SnapshotError) throw new Error(error.message);
+      throw error;
+    }
+    const imported = importableRecords(snapshot.records, 'snapshot');
+    const importedAt = new Date().toISOString();
+    return replaceWithImport(context, {
+      sourceUrl: snapshot.source.locator,
+      marker: { sourceKind: snapshot.source.kind, sourceUrl: snapshot.source.locator, importedAt },
+      customType: snapshot.source.locator,
+      records: imported,
+    });
+  }
   // Rule 37: select the source adapter from the kind token before any read.
   async function continueFrom(argument: string, context: ExtensionCommandContext) {
     const source = continueSource(argument);
     if (source.kind === 'share') return continueFromShare(source.locator, context);
     if (source.kind === 'file') return continueFromFile(source.locator, context);
+    if (source.kind === 'jira') return continueFromJira(source.locator, context);
     return continueFromUrl(source.locator, context);
   }
   function put(record: any) { if (record) { pending.set(record.id, record); status(); } }
@@ -544,7 +620,7 @@ export default async function (pi: ExtensionAPI) {
   // Pi 1.5 reserves /share for its own command, so this extension answers to
   // /pishare there and to /share on older versions; both take the same actions.
   const shareCommand = {
-    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | save | continue [--from share|url|file] <locator>',
+    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | save | continue [--from share|url|file|jira] <locator>',
     handler: async (args, context) => {
       ctx = context;
       const action = args.trim() || 'status';
@@ -589,7 +665,7 @@ export default async function (pi: ExtensionAPI) {
           if (action === 'delete') { share = undefined; pi.appendEntry(STATE, null); }
           status(); context.ui.notify(`Share ${action === 'delete' ? 'deleted' : 'revoked; use /pishare delete to remove stored data'}.`, 'info'); return;
         }
-        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|save|continue [--from share|url|file] <locator>');
+        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|save|continue [--from share|url|file|jira] <locator>');
         if (!await context.ui.confirm('Publish current session publicly?', 'The current branch, prompts, model thinking, source code and tool output will be readable by anyone on the internet. There is no automatic secret redaction. System prompts, thinking signatures, images and internal metadata are omitted. Previously published history is retained.')) return;
         if (!share) {
           const key = process.env.PI_SHARE_KEY;

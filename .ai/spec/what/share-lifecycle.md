@@ -75,8 +75,8 @@ The publisher drives every state transition from inside Pi through a command. Th
 
 ### Import from a source URL
 
-37. `/share continue` MUST accept an optional source selection. The form is `--from <kind> <locator>`. The kind MUST be `share`, `url`, `file`, or `jira`. [PLANNED: #65]
-37a. When the argument starts with `--from`, the argument MUST hold exactly three tokens: `--from`, the kind, and the locator. Rules 39k and 43a define the `file` and `jira` forms instead. It MUST reject any other token count with a usage error. It MUST NOT create a session. [PLANNED: #65]
+37. `/share continue` MUST accept an optional source selection. The form is `--from <kind> <locator>`. The kind MUST be `share`, `url`, `file`, or `jira`. [DONE: #65]
+37a. When the argument starts with `--from`, the argument MUST hold exactly three tokens: `--from`, the kind, and the locator. Rules 39k and 43a define the `file` and `jira` forms instead. It MUST reject any other token count with a usage error. It MUST NOT create a session. [DONE: #65]
 37b. When the argument does not start with `--from`, `/share continue` MUST use the `share` kind and the whole argument as the locator. Rules 24 and 24a apply. Rule 37d applies to that locator. [DONE: #64]
 37c. `/share continue` MUST reject an unknown kind with a usage error. It MUST NOT send a request. It MUST NOT create a session. [DONE: #64]
 37d. For the `share` kind, rules 24, 24a, 24b, 24c, and 25 through 36 apply to the locator token from rule 37a or rule 37b. [DONE: #64]
@@ -142,26 +142,26 @@ The publisher drives every state transition from inside Pi through a command. Th
 
 ### Import from Jira
 
-43. The `jira` kind MUST select the `jira` source adapter. The snapshot `source.kind` MUST be `jira`. Any error MUST NOT create a session. [PLANNED: #65]
-43a. For the `jira` kind, the extension MUST read the locator as the remainder of the argument after `--from jira`. The three-token count in rule 37a does not apply. [PLANNED: #65]
-43b. The `jira` locator MUST be an HTTPS URL of the form `<site origin>/browse/<issue key>`. It MAY hold a fragment that names an attachment. The extension MUST read the fragment name as the exact text after the first `#`. It MUST NOT percent-decode it. The extension MUST reject a locator with another form, a query string, or user info. It MUST reject an issue key or a fragment name that fails `snapshot-contract.md` rule 4h. A rejected locator MUST produce a usage error. It MUST NOT create a session. [PLANNED: #65]
-43c. The extension MUST compare the locator origin with the configured site origin. A mismatch MUST produce a usage error. It MUST NOT start the broker and MUST NOT create a session. [PLANNED: #65]
-43d. The `jira` kind MUST NOT require `PI_SHARE_URL`. [PLANNED: #65]
-43e. When `PI_SHARE_JIRA_SITE` is unset or is not an absolute HTTPS URL with no path, the `jira` kind MUST report an error. It MUST also reject a site URL that holds a query string, a fragment, or user info. It MUST NOT create a session. [PLANNED: #65]
-43f. When `PI_SHARE_JIRA_BROKER` is unset or is not an absolute path, the `jira` kind MUST report an error. It MUST NOT start the broker and MUST NOT create a session. [PLANNED: #65]
-43g. For the `jira` kind, `/share continue` MUST pass the issue key and the fragment name, when present, to the `jira` source adapter. It MUST read one snapshot with that adapter. An adapter error or a rejected snapshot MUST become an error. It MUST NOT create a session. [PLANNED: #65]
-43h. For the `jira` kind, `/share continue` MUST apply rule 28 to the snapshot records. The error MUST report the record count and the 2,000-record limit. [PLANNED: #65]
-43i. For the `jira` kind, `/share continue` MUST report an error when the snapshot holds no non-empty record text. It MUST NOT create a session. Rule 27b defines a non-empty record. [PLANNED: #65]
-43j. Rules 25 through 36a apply to the `jira` kind, except for rules 24, 26, 27, 27a, 28, 30, 30a, 30b, 32a, 33a, 35, and 36. Rule 43g replaces rule 26. Rules 43g and 43i replace rules 27 and 27a. Rule 43h replaces rule 28. In rule 25, read "the snapshot read" for "the share read". [PLANNED: #65]
-43k. For the `jira` kind, each non-empty record with kind `user` or `assistant` MUST become a message with the same role and text. Rules 31 and 33 apply. [PLANNED: #65]
-43l. For the `jira` kind, each non-empty record with another kind MUST become a text-only custom message. Rule 32 applies. [PLANNED: #65]
-44. Tests MUST use a fake broker script. Tests MUST NOT use a live Jira instance. Tests MUST cover a full import, a ticket with one candidate, a fragment that names an attachment, and an ambiguous ticket with several candidates. [PLANNED: #65]
-44a. Tests MUST cover a missing ticket, a missing attachment, an authentication failure, and an oversized content body. Tests MUST also cover a ticket with no candidate attachment, an unknown snapshot version, and a content body that is not a snapshot. [PLANNED: #65]
-44b. Tests MUST cover a missing broker path, a relative broker path, an unset `PI_SHARE_JIRA_SITE`, a non-HTTPS site URL, and a relative site URL. Tests MUST also cover a site URL that holds a path or a query string. Tests MUST cover a foreign-origin locator, a locator with a query string, a malformed issue key, and a locator with another form. Tests MUST assert that a rejected locator creates no session and starts no broker. [PLANNED: #65]
-44c. Tests MUST cover a non-zero broker exit, output that is not JSON, output with a wrong field type, a wrong `issueKey`, and a wrong `attachmentName`. Tests MUST also cover a missing required field and a broker that does not exit. Tests MUST assert that each error creates no session. [PLANNED: #65]
-44d. Tests MUST assert that the broker argument holds no credential. Tests MUST assert that the snapshot holds no credential in any field name or field value. Tests MUST assert that the import sends no request to the service. Tests MUST assert that the `jira` kind needs no `PI_SHARE_URL`. [PLANNED: #65]
-44e. Tests MUST assert that the import marker holds `sourceKind` `jira`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. Tests MUST assert that the import writes no owner entry and starts no agent turn. [PLANNED: #65]
-44f. Tests MUST assert that `session.id` is stable across two reads of one attachment. Tests MUST assert that `session.title` holds the issue key and the attachment name. [PLANNED: #65]
+43. The `jira` kind MUST select the `jira` source adapter. The snapshot `source.kind` MUST be `jira`. Any error MUST NOT create a session. [DONE: #65]
+43a. For the `jira` kind, the extension MUST read the locator as the remainder of the argument after `--from jira`. The three-token count in rule 37a does not apply. [DONE: #65]
+43b. The `jira` locator MUST be an HTTPS URL of the form `<site origin>/browse/<issue key>`. It MAY hold a fragment that names an attachment. The extension MUST read the fragment name as the exact text after the first `#`. It MUST NOT percent-decode it. The extension MUST reject a locator with another form, a query string, or user info. It MUST reject an issue key or a fragment name that fails `snapshot-contract.md` rule 4h. A rejected locator MUST produce a usage error. It MUST NOT create a session. [DONE: #65]
+43c. The extension MUST compare the locator origin with the configured site origin. A mismatch MUST produce a usage error. It MUST NOT start the broker and MUST NOT create a session. [DONE: #65]
+43d. The `jira` kind MUST NOT require `PI_SHARE_URL`. [DONE: #65]
+43e. When `PI_SHARE_JIRA_SITE` is unset or is not an absolute HTTPS URL with no path, the `jira` kind MUST report an error. It MUST also reject a site URL that holds a query string, a fragment, or user info. It MUST NOT create a session. [DONE: #65]
+43f. When `PI_SHARE_JIRA_BROKER` is unset or is not an absolute path, the `jira` kind MUST report an error. It MUST NOT start the broker and MUST NOT create a session. [DONE: #65]
+43g. For the `jira` kind, `/share continue` MUST pass the issue key and the fragment name, when present, to the `jira` source adapter. It MUST read one snapshot with that adapter. An adapter error or a rejected snapshot MUST become an error. It MUST NOT create a session. [DONE: #65]
+43h. For the `jira` kind, `/share continue` MUST apply rule 28 to the snapshot records. The error MUST report the record count and the 2,000-record limit. [DONE: #65]
+43i. For the `jira` kind, `/share continue` MUST report an error when the snapshot holds no non-empty record text. It MUST NOT create a session. Rule 27b defines a non-empty record. [DONE: #65]
+43j. Rules 25 through 36a apply to the `jira` kind, except for rules 24, 26, 27, 27a, 28, 30, 30a, 30b, 32a, 33a, 35, and 36. Rule 43g replaces rule 26. Rules 43g and 43i replace rules 27 and 27a. Rule 43h replaces rule 28. In rule 25, read "the snapshot read" for "the share read". [DONE: #65]
+43k. For the `jira` kind, each non-empty record with kind `user` or `assistant` MUST become a message with the same role and text. Rules 31 and 33 apply. [DONE: #65]
+43l. For the `jira` kind, each non-empty record with another kind MUST become a text-only custom message. Rule 32 applies. [DONE: #65]
+44. Tests MUST use a fake broker script. Tests MUST NOT use a live Jira instance. Tests MUST cover a full import, a ticket with one candidate, a fragment that names an attachment, and an ambiguous ticket with several candidates. [DONE: #65]
+44a. Tests MUST cover a missing ticket, a missing attachment, an authentication failure, and an oversized content body. Tests MUST also cover a ticket with no candidate attachment, an unknown snapshot version, and a content body that is not a snapshot. [DONE: #65]
+44b. Tests MUST cover a missing broker path, a relative broker path, an unset `PI_SHARE_JIRA_SITE`, a non-HTTPS site URL, and a relative site URL. Tests MUST also cover a site URL that holds a path or a query string. Tests MUST cover a foreign-origin locator, a locator with a query string, a malformed issue key, and a locator with another form. Tests MUST assert that a rejected locator creates no session and starts no broker. [DONE: #65]
+44c. Tests MUST cover a non-zero broker exit, output that is not JSON, output with a wrong field type, a wrong `issueKey`, and a wrong `attachmentName`. Tests MUST also cover a missing required field and a broker that does not exit. Tests MUST assert that each error creates no session. [DONE: #65]
+44d. Tests MUST assert that the broker argument holds no credential. Tests MUST assert that the snapshot holds no credential in any field name or field value. Tests MUST assert that the import sends no request to the service. Tests MUST assert that the `jira` kind needs no `PI_SHARE_URL`. [DONE: #65]
+44e. Tests MUST assert that the import marker holds `sourceKind` `jira`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. Tests MUST assert that the import writes no owner entry and starts no agent turn. [DONE: #65]
+44f. Tests MUST assert that `session.id` is stable across two reads of one attachment. Tests MUST assert that `session.title` holds the issue key and the attachment name. [DONE: #65]
 
 ## Configuration Surface
 

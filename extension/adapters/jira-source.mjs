@@ -30,7 +30,7 @@ export class AdapterError extends Error {
 }
 
 // Rule 4h: a bare attachment file name.
-function attachmentNameError(name) {
+export function attachmentNameError(name) {
   if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
     return 'the attachment name must be a bare file name';
   }
@@ -55,9 +55,9 @@ function parseLocator(locator) {
   return { issueKey, attachmentName };
 }
 
-// Rules 18v and 30: a broker result field must exist with the right type. The
-// caller wraps the thrown message in the adapter error of rule 26.
-function brokerField(result, field, type) {
+// Rules 18v, 19p, and 30: a broker result field must exist with the right type.
+// The caller wraps the thrown message in the adapter error of rule 26.
+export function brokerField(result, field, type) {
   const value = result[field];
   const ok = type === 'object' ? Boolean(value) && typeof value === 'object' && !Array.isArray(value) : typeof value === type;
   if (ok) return value;

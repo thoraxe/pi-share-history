@@ -61,10 +61,13 @@
 | **Locator** | The source or destination address that an adapter uses. It holds no credential. |
 | **Loopback** | `localhost`, `127.0.0.1`, or `[::1]`. |
 | **Credential broker** | A local CLI process that holds a credential and returns source content or a write result. The adapter never receives the credential. |
+| **Broker result** | The JSON object that a broker prints to standard output. A Jira source result holds `ok`, `issueKey`, `attachmentName`, `retrievedAt`, and `content`, or `ok` and `error`. |
+| **Ticket URL** | The `/browse/<issue key>` URL of a Jira issue. It MAY hold a fragment that names the attachment. |
+| **Candidate attachment** | A Jira attachment whose name ends in `.snapshot.v1.json`. A ticket that names no attachment MUST hold exactly one candidate. |
 | **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |
 | **Source content** | The data that a source provides before the adapter maps it to a snapshot. |
 | **Source identity** | The stable value that names a source. An `https` source uses the request URL without a credential, query string, or fragment. A `jira` or `file` source joins the named parts with a newline. |
-| **Source selection** | The `--from <kind>` tokens that start a `continue` command. The tokens are `share`, `url`, and `file`. The `url` token selects the `https` source adapter. The `file` token selects the `file` source adapter. |
+| **Source selection** | The `--from <kind>` tokens that start a `continue` command. The tokens are `share`, `url`, `file`, and `jira`. The `url` token selects the `https` source adapter. The `file` token selects the `file` source adapter. The `jira` token selects the `jira` source adapter. |
 | **Source URL** | The canonical address of a non-share source. It is `source.locator` and the `sourceUrl` field of an import marker. |
 | **Source kind** | The `source.kind` value that names an adapter, for example `share`, `https`, `jira`, or `file`. |
 | **Source root** | A configured directory and name that hold snapshot files. The extension configuration entry `PI_SHARE_FILE_ROOT` names it. A file locator is a bare name under it. `/share save` writes there and `/share continue --from file` reads there. |

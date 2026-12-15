@@ -17,6 +17,7 @@ Pi share history has two parts: a Pi extension that captures and uploads session
 
 7. The extension (`extension/`) registers share commands in Pi, captures session records, and uploads them in batches. It also starts a local session from a share, an HTTPS snapshot source, or a local snapshot file.
 7a. The extension also writes one snapshot file under `PI_SHARE_FILE_ROOT`. [DONE: #72]
+7b. The extension also starts a local session from a Jira attachment through a local credential broker. [PLANNED: #65]
 8. The service (`server/`) validates configuration, owns the SQLite database, exposes the HTTP API, and fans out live invalidations over SSE.
 9. The browser client (`web/`) renders the directory and transcripts, follows live updates, and applies presentation-only Markdown and theme choices.
 
@@ -58,6 +59,8 @@ Extension environment:
 - `PI_SHARE_KEY` — team upload key, sent as a Bearer token when creating a share.
 - `PI_SHARE_FILE_ROOT` — source root directory for the `file` kind. It holds the files that `/share continue --from file` reads. [DONE: #67]
 - `PI_SHARE_FILE_ROOT` also holds the files that `/share save` writes. [DONE: #72]
+- `PI_SHARE_JIRA_SITE` — the Jira site URL. The `jira` kind reads attachments from this site. [PLANNED: #65]
+- `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable. The `jira` kind starts it for each read. [PLANNED: #65]
 
 ## Constraints
 
@@ -72,3 +75,4 @@ Extension environment:
 |---|---|
 | #67 | Add `PI_SHARE_FILE_ROOT` for the `file` source kind. |
 | #72 | Add `/share save` to write a snapshot file under `PI_SHARE_FILE_ROOT`. |
+| #65 | Add `PI_SHARE_JIRA_SITE` and `PI_SHARE_JIRA_BROKER` for the `jira` source kind. |

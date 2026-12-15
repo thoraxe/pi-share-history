@@ -163,6 +163,34 @@ The publisher drives every state transition from inside Pi through a command. Th
 44e. Tests MUST assert that the import marker holds `sourceKind` `jira`, `sourceUrl`, and an ISO 8601 `importedAt`, and no `shareUrl`. Tests MUST assert that each imported custom message sets `customType` to `sourceUrl`. Tests MUST assert that the import writes no owner entry and starts no agent turn. [DONE: #65]
 44f. Tests MUST assert that `session.id` is stable across two reads of one attachment. Tests MUST assert that `session.title` holds the issue key and the attachment name. [DONE: #65]
 
+### Push a snapshot to Jira
+
+45. `/share push` MUST attach the current branch to a Jira ticket as one snapshot attachment. It MUST NOT publish, start live updates, create a share, or write an owner entry. [DONE: #66]
+45a. `/share push` MUST take the form `push <kind> <ticket URL>`. The extension MUST read the ticket URL as the remainder of the argument after the kind token. [DONE: #66]
+45b. The kind token MUST be `jira`. An unknown kind, a missing kind token, or a missing ticket URL MUST produce a usage error. The extension MUST NOT start the broker. [DONE: #66]
+45c. The ticket URL MUST follow rule 43b, except that it MUST NOT hold a fragment. Rule 43c applies. A rejected locator MUST produce a usage error. The extension MUST NOT start the broker. [DONE: #66]
+45d. Rules 43e and 43f apply to the push. The push MUST NOT require `PI_SHARE_URL` or `PI_SHARE_KEY`. [DONE: #66]
+45e. After the checks in rules 45b, 45c, and 45d pass, `/share push` MUST require confirmation. The confirmation MUST name the issue key and the attachment name. When the publisher declines, the extension MUST NOT start the broker. [DONE: #66]
+45f. The push MUST build the snapshot under rules 41d, 41e, 41f, 41g, and 41m. In those rules, read "push" for "save" and "pushes" for "saves". The push MUST read the branch at the time of the command. A later change to the session MUST NOT change the attachment. [DONE: #66]
+45g. The attachment name MUST be `<session id>.snapshot.v1.json`. The snapshot `source.kind` MUST be `jira`. The snapshot `source.locator` MUST hold the issue key, a `/`, and the attachment name. [DONE: #66]
+45h. A snapshot that exceeds a limit in `snapshot-contract.md` rules 6 and 8 MUST produce an error. The push MUST start no broker and MUST write no attachment. [DONE: #66]
+45i. The push MUST reject more than 10,000 records. It MUST report the record count and the `snapshot-contract.md` rule 6 limit. When the count is over 2,000, the success report MUST name the rule 43h import limit. [DONE: #66]
+45j. The push MUST write the snapshot through the `jira` destination adapter. The destination locator MUST follow `snapshot-contract.md` rule 4h. An adapter error MUST become an error. [DONE: #66]
+45k. On success the push MUST report the issue key, the attachment name, and the `continue` command for the ticket. [DONE: #66]
+45l. The push MUST NOT change the local session. [DONE: #66]
+46. Tests MUST use a fake broker script. Tests MUST NOT use a live Jira instance. Tests MUST cover a full push and a later import from that ticket. [DONE: #66]
+46a. Tests MUST assert that the broker receives the destination locator as one argument and the snapshot on standard input. Tests MUST assert that the broker argument and the broker input hold no credential. [DONE: #66]
+46b. Tests MUST cover a repeated push to one ticket. Tests MUST assert that the ticket holds exactly one attachment with the attachment name. Tests MUST assert that the ticket keeps its other attachments. [DONE: #66]
+46c. Tests MUST cover a missing ticket, a permission failure, an upload failure, and a snapshot size that the site rejects. [DONE: #66]
+46d. Tests MUST cover an unknown kind, a missing kind token, a missing ticket URL, and a declined confirmation. Tests MUST assert that each case starts no broker. [DONE: #66]
+46e. Tests MUST cover a locator with a fragment, a locator that fails rule 43b, and a locator that fails rule 43c. Tests MUST assert that a rejected locator starts no broker. [DONE: #66]
+46f. Tests MUST cover an unset `PI_SHARE_JIRA_SITE`, a non-HTTPS site URL, and a missing or relative broker path. Tests MUST assert that each error starts no broker. [DONE: #66]
+46g. Tests MUST cover a non-zero broker exit, a zero exit status with no result, and a broker that does not exit. Tests MUST also cover output that is not JSON, a wrong field type, a missing required field, a wrong `issueKey`, and a wrong `attachmentName`. [DONE: #66]
+46h. Tests MUST assert that the snapshot holds no owner key, upload key, owner entry, import marker, draft, image data, signature, or local session path. Tests MUST assert that the push writes no owner entry, starts no live updates, and sends no request to the service. [DONE: #66]
+46i. Tests MUST assert that a failed push leaves the local session unchanged. Tests MUST assert that the push needs no `PI_SHARE_URL` and no `PI_SHARE_KEY`. [DONE: #66]
+46j. Tests MUST assert that the success report names the issue key, the attachment name, and the `continue` command. Tests MUST assert that the pushed attachment is a valid snapshot. [DONE: #66]
+46k. Tests MUST cover a branch over 2,000 records, a branch over 10,000 records, and a snapshot over a rule 8 limit. Tests MUST assert that `session.id` stays the same across two pushes. Tests MUST assert that `session.title` follows rule 41e. [DONE: #66]
+
 ## Configuration Surface
 
 - `PI_SHARE_URL` — service base URL, including the prefix. HTTPS is required except on loopback.
@@ -173,8 +201,10 @@ The publisher drives every state transition from inside Pi through a command. Th
 - `PI_SHARE_FILE_ROOT` — the source root directory for the `file` kind. It MUST be an absolute path. A relative `file` locator resolves against it. The snapshot contract defines the locator form and the read rules.
 - Save filename pattern: `<session id>.snapshot.v1.json` under `PI_SHARE_FILE_ROOT`. `/share save` takes no locator.
 - Snapshot HTTPS trust: tests use a committed certificate and key. The test process trusts that certificate. The certificate MUST stay valid for at least 20 years after the commit date. Production accepts only a certificate that verifies.
-- `PI_SHARE_JIRA_SITE` — the Jira site URL for the `jira` kind. It MUST be an absolute HTTPS URL that holds no path, query string, fragment, or user info. The `jira` locator origin MUST match it.
-- `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable. The adapter starts it without a shell.
+- `PI_SHARE_JIRA_SITE` — the Jira site URL for the `jira` source and destination kinds. It MUST be an absolute HTTPS URL that holds no path, query string, fragment, or user info. The `jira` locator origin MUST match it.
+- `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable. The adapter starts it for each read and each write.
+- `push` destination kinds: `jira`.
+- Push attachment name: `<session id>.snapshot.v1.json` on the ticket. `/share push jira` derives it from the local session identity under rule 41d.
 - Idle wait: 60 seconds, overridable for tests.
 - New session start: a Pi context capability. Tests supply a fake.
 
@@ -184,6 +214,7 @@ The publisher drives every state transition from inside Pi through a command. Th
 - Live status expires after 20 seconds without an upload. A stalled publisher appears offline to viewers.
 - Rotating the upload key stops new shares. It does not invalidate existing owner keys.
 - An imported session is a readable transcript. It is not a faithful Pi session fork. It has no system prompt, tool call structure, images, thinking, or thinking signatures.
+- A Jira attachment is not a share. It does not make a session public or private. `/share push` changes no viewer access.
 
 ## Planned Changes
 
@@ -193,3 +224,4 @@ The publisher drives every state transition from inside Pi through a command. Th
 | #67 | Continue from a local snapshot file with `--from file`. |
 | #72 | Save a local snapshot file with `/share save`. |
 | #65 | Continue from a Jira attachment with `--from jira`. |
+| #66 | Push a snapshot to a Jira ticket with `/share push jira`. |

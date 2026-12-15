@@ -10,6 +10,7 @@ import extension, { continueSource, piHasBuiltInShare, shareIdFromArgument } fro
 import { messageRecord, toolRecord } from '../extension/records.mjs';
 import { __testTrust } from '../extension/adapters/https-source.mjs';
 import { __testTimeout } from '../extension/adapters/jira-source.mjs';
+import { __testTimeout as __testWriteTimeout } from '../extension/adapters/jira-destination.mjs';
 import { createService } from '../server/index.mjs';
 
 const suffix = '\n[truncated by pi-share-history]';
@@ -83,7 +84,7 @@ async function withFileRoot(run, configure = root => root) {
 const JIRA_FIXTURE = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'jira-broker.mjs')).href;
 const JIRA_SITE = 'https://jira.example.test';
 const JIRA_TOKEN = 'fake-broker-token-secret';
-const JIRA_ENV = ['PI_SHARE_JIRA_SITE', 'PI_SHARE_JIRA_BROKER', 'NODE_OPTIONS', 'PI_SHARE_FAKE_BROKER_MODE', 'PI_SHARE_FAKE_BROKER_CONTENT', 'PI_SHARE_FAKE_BROKER_CANDIDATE', 'PI_SHARE_FAKE_BROKER_ERROR', 'PI_SHARE_FAKE_BROKER_LOG', 'PI_SHARE_FAKE_BROKER_TOKEN'];
+const JIRA_ENV = ['PI_SHARE_JIRA_SITE', 'PI_SHARE_JIRA_BROKER', 'NODE_OPTIONS', 'PI_SHARE_FAKE_BROKER_MODE', 'PI_SHARE_FAKE_BROKER_FLOW', 'PI_SHARE_FAKE_BROKER_CONTENT', 'PI_SHARE_FAKE_BROKER_CANDIDATE', 'PI_SHARE_FAKE_BROKER_ERROR', 'PI_SHARE_FAKE_BROKER_LOG', 'PI_SHARE_FAKE_BROKER_STORE', 'PI_SHARE_FAKE_BROKER_TOKEN'];
 
 // The attachment body the fake broker returns. The adapter rebuilds the
 // session and the source from the broker result, so these fields are ignored.
@@ -104,21 +105,29 @@ async function withJira(setup, run) {
   const contentPath = join(dir, 'content.json');
   writeFileSync(contentPath, JSON.stringify(setup.content ?? jiraContent()));
   const log = join(dir, 'broker.log');
+  // The write flow records each pushed snapshot on the fake ticket, and a
+  // later read resolves the attachment from it, so a push and an import share
+  // one fake ticket (rule 46).
+  const store = join(dir, 'store.json');
   const previous = new Map(JIRA_ENV.map(name => [name, process.env[name]]));
   process.env.PI_SHARE_JIRA_SITE = JIRA_SITE;
   process.env.PI_SHARE_JIRA_BROKER = process.execPath;
   process.env.NODE_OPTIONS = `--import ${JIRA_FIXTURE}`;
   process.env.PI_SHARE_FAKE_BROKER_MODE = setup.mode ?? 'ok';
+  process.env.PI_SHARE_FAKE_BROKER_FLOW = setup.flow ?? 'read';
   process.env.PI_SHARE_FAKE_BROKER_CONTENT = contentPath;
   process.env.PI_SHARE_FAKE_BROKER_LOG = log;
   process.env.PI_SHARE_FAKE_BROKER_TOKEN = JIRA_TOKEN;
+  if (setup.store) process.env.PI_SHARE_FAKE_BROKER_STORE = store;
   if (setup.candidate !== undefined) process.env.PI_SHARE_FAKE_BROKER_CANDIDATE = setup.candidate;
   if (setup.error !== undefined) process.env.PI_SHARE_FAKE_BROKER_ERROR = setup.error;
   try {
     await run({
       log,
+      store,
       brokerStarted: () => existsSync(log),
       readBrokerLog: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : []),
+      readStore: () => (existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}),
     });
   } finally {
     for (const [name, value] of previous) {
@@ -164,7 +173,7 @@ async function withExtensionSession(branch, run, options = {}) {
   // Rules 36a: the fake supplies a new-session action, message append, custom
   // entry append, and an idle wait.
   async function boot(entries) {
-    const session = { entries, hooks: new Map(), command: undefined, notifications: [], statuses: [], idle: true, waited: false, sent: [] };
+    const session = { entries, hooks: new Map(), command: undefined, notifications: [], statuses: [], confirms: [], idle: true, waited: false, sent: [] };
     const pi = {
       on: (name, handler) => session.hooks.set(name, handler),
       registerCommand: (_name, options) => { session.command = options.handler; },
@@ -172,7 +181,9 @@ async function withExtensionSession(branch, run, options = {}) {
     };
     const ui = {
       setStatus: (_id, text) => session.statuses.push(text),
-      confirm: async () => options.confirm ? options.confirm(session) : true,
+      // Rule 45e: the fake records the confirmation text, so a test can assert
+      // that a confirmation names the issue key and the attachment name.
+      confirm: async (...args) => { session.confirms.push(args); return options.confirm ? options.confirm(session) : true; },
       notify: (text, level) => session.notifications.push({ text, level }),
     };
     const newSession = async ({ setup, withSession } = {}) => {
@@ -1790,4 +1801,248 @@ test('the jira grammar reads the remainder of the argument and rejects an unknow
     assert.throws(() => continueSource(argument), /Usage: continue/, argument);
   }
   assert.throws(() => continueSource('--from jirax https://example.test/'), /Unknown source kind "jirax"/);
+});
+
+// Rules 45 to 46k: `/share push jira` attaches the current branch to a Jira
+// ticket through the fake broker, or reports an error and changes nothing. The
+// tests never reach a live Jira instance (rule 46).
+const PUSH_NAME = 'ext-session-1.snapshot.v1.json';
+
+test('share push jira attaches the branch as one snapshot and a later import reads it (45, 45a, 45e, 45f, 45g, 45j, 45k, 46, 46a, 46h, 46i, 46j)', async () => {
+  await withJira({ flow: 'write', store: true }, async (jira) => {
+    await withExtensionSession(saveBranch(), async ({ base, command, current, sessions }) => {
+      // Rule 46i: the push needs no service URL and no upload key.
+      const previous = { url: process.env.PI_SHARE_URL, key: process.env.PI_SHARE_KEY };
+      delete process.env.PI_SHARE_URL;
+      delete process.env.PI_SHARE_KEY;
+      try {
+        await command('push jira https://jira.example.test/browse/PROJ-1');
+        // Rules 45k and 46j: the report names the issue key, the attachment
+        // name, and the continue command for the ticket.
+        const report = current().notifications.at(-1);
+        assert.equal(report.level, 'info');
+        assert.ok(report.text.includes('PROJ-1'), report.text);
+        assert.ok(report.text.includes(PUSH_NAME), report.text);
+        assert.ok(report.text.includes(`continue --from jira ${JIRA_SITE}/browse/PROJ-1#${PUSH_NAME}`), report.text);
+        // Rules 45e and 46a: one broker call, the locator as the one argument,
+        // and no credential in the argument.
+        const confirm = current().confirms.at(-1);
+        assert.ok(confirm.some(arg => String(arg).includes('PROJ-1')));
+        assert.ok(confirm.some(arg => String(arg).includes(PUSH_NAME)));
+        assert.deepEqual(jira.readBrokerLog(), [[`PROJ-1/${PUSH_NAME}`]]);
+        assert.equal(JSON.stringify(jira.readBrokerLog()).includes(JIRA_TOKEN), false);
+        // Rules 46h and 46j: the pushed attachment is one valid snapshot that
+        // holds no secret.
+        const ticket = jira.readStore()['PROJ-1'];
+        assert.ok(Array.isArray(ticket) && ticket.length === 1);
+        assert.equal(ticket[0].attachmentName, PUSH_NAME);
+        const snapshot = ticket[0].content;
+        assert.deepEqual(Object.keys(snapshot).sort(), ['created', 'limits', 'records', 'session', 'source', 'updated', 'version']);
+        assert.equal(snapshot.version, 1);
+        assert.equal(snapshot.session.id, 'ext-session-1');
+        assert.match(snapshot.session.title, /^project — \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+        assert.equal(snapshot.source.kind, 'jira');
+        assert.equal(snapshot.source.locator, `PROJ-1/${PUSH_NAME}`);
+        assert.match(snapshot.source.retrievedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+        assert.equal(snapshot.created, new Date(100).toISOString());
+        assert.deepEqual(snapshot.limits, { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 });
+        assert.deepEqual(snapshot.records.map(record => record.id), [
+          'message:user:100', 'message:assistant:200', 'tool:c1', 'result:c1', 'message:user:400', 'message:assistant:500', 'entry:k1',
+        ]);
+        assert.equal(snapshot.records[1].thinking, 'Reasoning');
+        const raw = JSON.stringify(snapshot);
+        for (const secret of ['owner-secret', JIRA_TOKEN, 'extension-test-team-key-at-least-24-characters', 'pi-share-history-owner-v1', 'pi-share-history-import-v1', 'sig-secret', 'pi-share-history-draft']) {
+          assert.equal(raw.includes(secret), false, secret);
+        }
+        // Rules 45, 45l, and 46h: nothing is published, no owner entry is
+        // written, no live updates start, and the local session is unchanged.
+        assert.equal(current().entries.filter(entry => entry.customType === OWNER).length, 1);
+        assert.equal(current().entries.length, saveBranch().length);
+        assert.deepEqual(await fetch(base + '/api/shares').then(r => r.json()), []);
+        // Rule 46: a later import from that ticket.
+        process.env.PI_SHARE_FAKE_BROKER_FLOW = 'read';
+        await command(`continue --from jira https://jira.example.test/browse/PROJ-1#${PUSH_NAME}`);
+        assert.equal(sessions.length, 2);
+        assert.equal(current().entries[0].data.sourceKind, 'jira');
+        assert.equal(current().entries[0].data.sourceUrl, `PROJ-1/${PUSH_NAME}`);
+        assert.equal(current().entries[1].message.content[0].text, 'First prompt');
+        assert.deepEqual(jira.readBrokerLog().at(-1), [`PROJ-1/${PUSH_NAME}`]);
+      } finally {
+        if (previous.url === undefined) delete process.env.PI_SHARE_URL; else process.env.PI_SHARE_URL = previous.url;
+        if (previous.key === undefined) delete process.env.PI_SHARE_KEY; else process.env.PI_SHARE_KEY = previous.key;
+      }
+    });
+  });
+});
+
+test('a repeated push replaces the attachment and keeps the other attachments (19n, 45f, 46b, 46k)', async () => {
+  await withJira({ flow: 'write', store: true }, async (jira) => {
+    // A decoy attachment from another session stays on the ticket.
+    writeFileSync(jira.store, JSON.stringify({ 'PROJ-1': [{ attachmentName: 'decoy.snapshot.v1.json', content: { version: 1 } }] }));
+    await withExtensionSession(saveBranch(), async ({ command, current }) => {
+      await command('push jira https://jira.example.test/browse/PROJ-1');
+      assert.deepEqual(jira.readBrokerLog(), [[`PROJ-1/${PUSH_NAME}`]]);
+      // Rule 46k: session.id stays the same across two pushes.
+      current().entries.push({ type: 'message', message: { role: 'user', timestamp: 900, content: 'After the first push' } });
+      await command('push jira https://jira.example.test/browse/PROJ-1');
+      assert.deepEqual(jira.readBrokerLog(), [[`PROJ-1/${PUSH_NAME}`], [`PROJ-1/${PUSH_NAME}`]]);
+      // Rule 19n and 46b: exactly one attachment with the name, and the other
+      // attachments stay.
+      const ticket = jira.readStore()['PROJ-1'];
+      assert.equal(ticket.length, 2);
+      const pushed = ticket.filter(att => att.attachmentName === PUSH_NAME);
+      assert.equal(pushed.length, 1);
+      assert.equal(pushed[0].content.session.id, 'ext-session-1');
+      assert.ok(pushed[0].content.records.some(record => record.text === 'After the first push'));
+      assert.ok(ticket.some(att => att.attachmentName === 'decoy.snapshot.v1.json' && att.content.version === 1));
+      // Rule 45f: a later change to the session does not change the attachment
+      // until the publisher pushes again.
+      const frozen = JSON.stringify(jira.readStore());
+      current().entries.push({ type: 'message', message: { role: 'user', timestamp: 901, content: 'After the second push' } });
+      assert.equal(JSON.stringify(jira.readStore()), frozen);
+    });
+  });
+});
+
+test('share push rejects grammar and locator errors with no broker start (45a, 45b, 45c, 46d, 46e)', async () => {
+  await withJira({ flow: 'write', store: true }, async (jira) => {
+    await withExtensionSession([], async ({ command, current, sessions }) => {
+      const cases = [
+        'push',
+        'push jira',
+        'push confluence https://jira.example.test/browse/PROJ-1',
+        'push jira https://jira.example.test/browse/PROJ-1#frag.snapshot.v1.json',
+        'push jira https://jira.example.test/browse/PROJ-1#',
+        'push jira https://other.example.test/browse/PROJ-1',
+        'push jira https://jira.example.test:8443/browse/PROJ-1',
+        'push jira https://jira.example.test/browse/PROJ-1?x=1',
+        'push jira https://jira.example.test/browse/proj-1',
+        'push jira https://jira.example.test/browse/PROJ-1/',
+        'push jira https://user:pw@jira.example.test/browse/PROJ-1',
+        'push jira http://jira.example.test/browse/PROJ-1',
+        'push jira PROJ-1',
+      ];
+      for (const action of cases) {
+        await command(action);
+        assert.equal(current().notifications.at(-1).level, 'error', action);
+        assert.match(current().notifications.at(-1).text, /Usage: push jira <ticket URL>|site origin/, action);
+        assert.equal(sessions.length, 1, action);
+        assert.equal(jira.brokerStarted(), false, action);
+      }
+    });
+  });
+});
+
+test('share push starts no broker when the publisher declines the confirmation (45e, 46d)', async () => {
+  await withJira({ flow: 'write', store: true }, async (jira) => {
+    await withExtensionSession(saveBranch(), async ({ command, current }) => {
+      await command('push jira https://jira.example.test/browse/PROJ-1');
+      // Rule 45e: the confirmation named the issue key and the attachment name.
+      const confirm = current().confirms.at(-1);
+      assert.ok(confirm.some(arg => String(arg).includes('PROJ-1')));
+      assert.ok(confirm.some(arg => String(arg).includes(PUSH_NAME)));
+      assert.equal(current().notifications.length, 0);
+      assert.equal(jira.brokerStarted(), false);
+      assert.deepEqual(jira.readStore(), {});
+      assert.equal(current().entries.length, saveBranch().length);
+    }, { confirm: async () => false });
+  });
+});
+
+test('share push requires the Jira configuration and starts no broker (45d, 43e, 43f, 46f)', async () => {
+  await withJira({ flow: 'write', store: true }, async (jira) => {
+    await withExtensionSession([], async ({ command, current }) => {
+      const sites = [undefined, 'http://jira.example.test', 'jira.example.test', 'https://jira.example.test/browse', 'https://jira.example.test?x=1', 'https://jira.example.test#frag', 'https://user:pw@jira.example.test'];
+      for (const site of sites) {
+        if (site === undefined) delete process.env.PI_SHARE_JIRA_SITE; else process.env.PI_SHARE_JIRA_SITE = site;
+        await command('push jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error', String(site));
+        assert.match(current().notifications.at(-1).text, /PI_SHARE_JIRA_SITE/, String(site));
+        assert.equal(jira.brokerStarted(), false, String(site));
+      }
+      process.env.PI_SHARE_JIRA_SITE = JIRA_SITE;
+      for (const broker of [undefined, 'relative/broker.mjs']) {
+        if (broker === undefined) delete process.env.PI_SHARE_JIRA_BROKER; else process.env.PI_SHARE_JIRA_BROKER = broker;
+        await command('push jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error', String(broker));
+        assert.match(current().notifications.at(-1).text, /PI_SHARE_JIRA_BROKER/, String(broker));
+        assert.equal(jira.brokerStarted(), false, String(broker));
+      }
+    });
+  });
+});
+
+test('share push reports each broker failure and leaves the session unchanged (19o, 19q, 45l, 46c, 46g, 46i)', async () => {
+  const failures = [
+    ['a missing ticket', { mode: 'fail', error: 'the ticket PROJ-9 is missing' }, /the broker reported: the ticket PROJ-9 is missing/],
+    ['a permission failure', { mode: 'fail', error: 'the broker has no permission to attach files' }, /the broker reported: the broker has no permission to attach files/],
+    ['an upload failure', { mode: 'fail', error: 'the upload failed' }, /the broker reported: the upload failed/],
+    ['a snapshot size that the site rejects', { mode: 'fail', error: 'the site rejects the snapshot size' }, /the broker reported: the site rejects the snapshot size/],
+    ['output that is not JSON', { mode: 'not-json' }, /the broker result is not JSON/],
+    ['a wrong field type', { mode: 'wrong-type' }, /field "issueKey" is a number/],
+    ['a missing required field', { mode: 'missing-field' }, /field "attachmentName" is missing/],
+    ['a wrong issueKey', { mode: 'wrong-issue' }, /broker issue key "OTHER-9" differs from the locator issue key/],
+    ['a wrong attachmentName', { mode: 'wrong-attachment' }, /broker attachment name "other\.json" differs from the locator attachment name/],
+    ['a non-zero broker exit', { mode: 'nonzero' }, /the broker exited with status 3/],
+    ['a zero exit status with no result', { mode: 'no-result' }, /the broker returned no result/],
+  ];
+  for (const [name, setup, pattern] of failures) {
+    await withJira({ flow: 'write', store: true, ...setup }, async () => {
+      await withExtensionSession(saveBranch(), async ({ command, current }) => {
+        const before = JSON.stringify(current().entries);
+        await command('push jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error', name);
+        assert.match(current().notifications.at(-1).text, pattern, name);
+        // Rule 46i: a failed push leaves the local session unchanged.
+        assert.equal(JSON.stringify(current().entries), before, name);
+      });
+    });
+  }
+  // Rule 46g: a broker that does not exit is stopped after the timeout.
+  __testWriteTimeout.ms = 200;
+  try {
+    await withJira({ flow: 'write', store: true, mode: 'hang' }, async () => {
+      await withExtensionSession(saveBranch(), async ({ command, current }) => {
+        await command('push jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error');
+        assert.match(current().notifications.at(-1).text, /did not exit within 200 ms/);
+      });
+    });
+  } finally { __testWriteTimeout.ms = undefined; }
+});
+
+test('share push rejects an oversize snapshot and a branch over 10,000 records with no broker start (45h, 45i, 46k)', async () => {
+  await withJira({ flow: 'write', store: true }, async (jira) => {
+    const cases = [
+      ['an oversize snapshot', Array.from({ length: 900 }, (_, index) => ({ type: 'message', message: { role: 'user', timestamp: index + 1, content: 'a'.repeat(24000) } })), /the record bodies are \d+ bytes; the limit is 20971520/],
+      ['a branch over 10,000 records', Array.from({ length: 10001 }, (_, index) => ({ type: 'message', message: { role: 'user', timestamp: index + 1, content: `line ${index}` } })), /holds 10001 records; this reader accepts 10000/],
+    ];
+    for (const [name, branch, pattern] of cases) {
+      await withExtensionSession(branch, async ({ command, current }) => {
+        await command('push jira https://jira.example.test/browse/PROJ-1');
+        assert.equal(current().notifications.at(-1).level, 'error', name);
+        assert.match(current().notifications.at(-1).text, new RegExp(`jira: PROJ-1/${PUSH_NAME}: `), name);
+        assert.match(current().notifications.at(-1).text, pattern, name);
+        // Rules 45h and 45i: the broker never started.
+        assert.equal(jira.brokerStarted(), false, name);
+      });
+    }
+  });
+});
+
+test('share push succeeds over 2,000 records and names the import limit (45i, 46k)', async () => {
+  const branch = Array.from({ length: 2001 }, (_, index) => ({ type: 'message', message: { role: 'user', timestamp: index + 1, content: `line ${index}` } }));
+  await withJira({ flow: 'write', store: true }, async (jira) => {
+    await withExtensionSession(branch, async ({ command, current }) => {
+      await command('push jira https://jira.example.test/browse/PROJ-1');
+      const report = current().notifications.at(-1);
+      assert.equal(report.level, 'info');
+      assert.match(report.text, /holds 2001 records; \/pishare continue imports at most 2000/);
+      const snapshot = jira.readStore()['PROJ-1'][0].content;
+      assert.equal(snapshot.records.length, 2001);
+      // Rule 46k with rule 41e: the title holds the directory name and an ISO
+      // 8601 timestamp.
+      assert.match(snapshot.session.title, /^project — \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    });
+  });
 });

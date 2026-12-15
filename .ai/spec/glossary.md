@@ -54,6 +54,7 @@
 | **Branch order** | The order of the entries in the current Pi branch, from the first entry to the last. A saved snapshot keeps that order. |
 | **Branch capture** | The record build that walks the current branch and queues the records for upload. |
 | **Save** | The `/share save` action. It writes the current branch as one snapshot file under the source root and publishes nothing. |
+| **Push** | The `/share push` action. It attaches the current branch as one snapshot to a Jira ticket and publishes nothing. |
 | **Source adapter** | An extension module that reads a locator and returns one snapshot. |
 | **Destination adapter** | An extension module that accepts one snapshot and writes it to a destination. |
 | **Reader** | An adapter that reads a snapshot. A source adapter validates its output and a destination adapter validates its input. |
@@ -64,7 +65,7 @@
 | **Loopback** | `localhost`, `127.0.0.1`, or `[::1]`. |
 | **Credential broker** | A local CLI process that holds a credential and returns source content or a write result. The adapter never receives the credential. |
 | **Broker result** | The JSON object that a broker prints to standard output. A Jira source result holds `ok`, `issueKey`, `attachmentName`, `retrievedAt`, and `content`, or `ok` and `error`. |
-| **Ticket URL** | The `/browse/<issue key>` URL of a Jira issue. It MAY hold a fragment that names the attachment. The fragment text is the exact attachment name. |
+| **Ticket URL** | The `/browse/<issue key>` URL of a Jira issue. It MAY hold a fragment that names the attachment. The fragment text is the exact attachment name. `/share continue` reads the fragment. `/share push` rejects it. |
 | **Candidate attachment** | A Jira attachment whose name ends in `.snapshot.v1.json`. A ticket that names no attachment MUST hold exactly one candidate. |
 | **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |
 | **Source content** | The data that a source provides before the adapter maps it to a snapshot. |
@@ -74,5 +75,5 @@
 | **Source kind** | The `source.kind` value that names an adapter, for example `share`, `https`, `jira`, or `file`. |
 | **Source root** | A configured directory and name that hold snapshot files. The extension configuration entry `PI_SHARE_FILE_ROOT` names it. A file locator is a bare name under it. `/share save` writes there and `/share continue --from file` reads there. |
 | **Record body** | One record object serialized as JSON. The record bodies have a 20 MiB budget. |
-| **Write result** | The broker output for a destination write. It holds a boolean `ok`. The adapter maps it to the result in `what/snapshot-contract.md` rule 19. |
+| **Write result** | The broker output for a destination write. It holds a boolean `ok`. A Jira write result holds `ok`, `issueKey`, and `attachmentName`, or `ok` and `error`. The adapter maps it to the result in `what/snapshot-contract.md` rule 19. |
 | **Viewer** | A browser that reads the directory or a transcript. It needs no authentication. |

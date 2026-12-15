@@ -6,7 +6,8 @@ import { SnapshotError, canonicalLocator } from './snapshot.mjs';
 import { AdapterError, readSnapshot } from './adapters/https-source.mjs';
 import { AdapterError as FileAdapterError, readSnapshot as readFileSnapshot } from './adapters/file-source.mjs';
 import { AdapterError as JiraAdapterError, readSnapshot as readJiraSnapshot } from './adapters/jira-source.mjs';
-import { writeSnapshot } from './adapters/file-destination.mjs';
+import { savedSessionId, writeSnapshot } from './adapters/file-destination.mjs';
+import { writeSnapshot as writeJiraSnapshot } from './adapters/jira-destination.mjs';
 
 type Share = { id: string; ownerKey: string; url: string; server: string };
 // Rule 37: the source selection that `/share continue` accepts.
@@ -20,6 +21,7 @@ const IMPORT_RECORD_LIMIT = 2000;
 const IDLE_TIMEOUT_MS = 60000;
 const USAGE = 'Usage: continue [--from share|url|file|jira] <share id, viewer URL, HTTPS snapshot URL, local snapshot file, or Jira ticket URL>';
 const SAVE_USAGE = 'Usage: save';
+const PUSH_USAGE = 'Usage: push jira <ticket URL>';
 const FILE_KIND = 'file';
 const JIRA_KIND = 'jira';
 
@@ -129,21 +131,31 @@ function jiraBroker(): string {
 // URL with an optional fragment that names the attachment. The fragment name is
 // the exact text after the first `#` and is never percent-decoded. A rejected
 // locator is a usage error, so the extension starts no broker.
-function jiraTicket(locator: string, site: URL): { issueKey: string; attachmentName?: string } {
+function jiraTicket(locator: string, site: URL, usage: string = USAGE): { issueKey: string; attachmentName?: string } {
   const text = String(locator ?? '').trim();
   let ticket: URL;
-  try { ticket = new URL(text); } catch { throw new Error(USAGE); }
-  if (ticket.protocol !== 'https:' || ticket.username || ticket.password || ticket.search) throw new Error(USAGE);
-  if (ticket.origin !== site.origin) throw new Error(`The Jira ticket URL must use the site origin ${site.origin}. ${USAGE}`);
+  try { ticket = new URL(text); } catch { throw new Error(usage); }
+  if (ticket.protocol !== 'https:' || ticket.username || ticket.password || ticket.search) throw new Error(usage);
+  if (ticket.origin !== site.origin) throw new Error(`The Jira ticket URL must use the site origin ${site.origin}. ${usage}`);
   const issueKey = /^\/browse\/([A-Z][A-Z0-9]+-[0-9]+)$/.exec(ticket.pathname)?.[1];
-  if (!issueKey) throw new Error(USAGE);
+  if (!issueKey) throw new Error(usage);
   let attachmentName: string | undefined;
   const hashAt = text.indexOf('#');
   if (hashAt !== -1) {
     attachmentName = text.slice(hashAt + 1);
-    if (!attachmentName || attachmentName === '.' || attachmentName === '..' || attachmentName.includes('/') || attachmentName.includes('\\')) throw new Error(USAGE);
+    if (!attachmentName || attachmentName === '.' || attachmentName === '..' || attachmentName.includes('/') || attachmentName.includes('\\')) throw new Error(usage);
   }
   return { issueKey, attachmentName };
+}
+
+// Rules 45b and 45c: the push ticket URL follows rule 43b without a fragment,
+// and rule 43c applies. A rejected locator is a usage error that starts no
+// broker.
+function pushTicket(locator: string, site: URL): { issueKey: string } {
+  const text = String(locator ?? '').trim();
+  if (text.includes('#')) throw new Error(PUSH_USAGE);
+  const { issueKey } = jiraTicket(text, site, PUSH_USAGE);
+  return { issueKey };
 }
 
 // Rules 31 and 33: only the record text and its role travel. Pi stores an
@@ -410,6 +422,27 @@ export default async function (pi: ExtensionAPI) {
     }
     return [...out.values()];
   }
+  // Rules 41d to 41m and 45f: build one snapshot from the current branch at
+  // command time. The source fields come from the caller: the save leaves them
+  // empty for its adapter to fill, and the push names the ticket attachment.
+  // Rule 41e: the title is the working directory base name, a dash, and a
+  // timestamp. Rule 41g: `created` and `updated` come from the records, and
+  // equal `retrievedAt` when the branch holds no records. Rule 41m: the rule 1
+  // fields and the rule 7a limits, with `records` in branch order.
+  function branchSnapshot(context: ExtensionContext, source: { kind: string; locator: string }, sessionId: string) {
+    const records = savedRecords(context);
+    const retrievedAt = new Date().toISOString();
+    const stamps = records.map((record: any) => record.timestamp).filter((value: any) => Number.isFinite(value));
+    return {
+      version: 1,
+      session: { id: sessionId, title: `${basename(String(context.cwd)).slice(0, 160)} — ${retrievedAt}` },
+      source: { ...source, retrievedAt },
+      created: stamps.length ? new Date(Math.min(...stamps)).toISOString() : retrievedAt,
+      updated: stamps.length ? new Date(Math.max(...stamps)).toISOString() : retrievedAt,
+      records,
+      limits: { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 },
+    };
+  }
   // Rules 41 to 41n: `/share save` writes the current branch as one snapshot
   // file under the source root. It publishes nothing, creates no share, and
   // writes no owner entry. Rule 41k: it needs no service URL and no upload key.
@@ -420,21 +453,7 @@ export default async function (pi: ExtensionAPI) {
     const root = fileRoot();
     const sessionId = (context.sessionManager as any).getSessionId?.();
     if (!sessionId) throw new Error('This Pi version cannot supply the Pi session id; nothing was saved');
-    const records = savedRecords(context);
-    const retrievedAt = new Date().toISOString();
-    // Rule 41e: the title is the working directory base name, a dash, and a
-    // timestamp. Rule 41g: `created` and `updated` come from the records, and
-    // equal `retrievedAt` when the branch holds no records.
-    const stamps = records.map((record: any) => record.timestamp).filter((value: any) => Number.isFinite(value));
-    const snapshot = {
-      version: 1,
-      session: { id: '', title: `${basename(String(context.cwd)).slice(0, 160)} — ${retrievedAt}` },
-      source: { kind: 'file', locator: '', retrievedAt },
-      created: stamps.length ? new Date(Math.min(...stamps)).toISOString() : retrievedAt,
-      updated: stamps.length ? new Date(Math.max(...stamps)).toISOString() : retrievedAt,
-      records,
-      limits: { maxRecords: 10000, maxRecordBytes: 131072, maxBytes: 20971520 },
-    };
+    const snapshot = branchSnapshot(context, { kind: FILE_KIND, locator: '' }, '');
     let result;
     try { result = await writeSnapshot(snapshot, { root, sessionId }); }
     catch (error: any) {
@@ -443,8 +462,8 @@ export default async function (pi: ExtensionAPI) {
     }
     // Rule 41j: the report names the file and the import command. Rule 41n: a
     // count over 2,000 names the import limit of rule 39f.
-    const limitNote = records.length > IMPORT_RECORD_LIMIT
-      ? ` The file holds ${records.length} records; /pishare continue imports at most ${IMPORT_RECORD_LIMIT}.`
+    const limitNote = snapshot.records.length > IMPORT_RECORD_LIMIT
+      ? ` The file holds ${snapshot.records.length} records; /pishare continue imports at most ${IMPORT_RECORD_LIMIT}.`
       : '';
     context.ui.notify(`Saved ${result.locator} under the snapshot root. Import it with /pishare continue --from file ${result.locator}.${limitNote}`, 'info');
   }
@@ -479,6 +498,56 @@ export default async function (pi: ExtensionAPI) {
     if (source.kind === 'file') return continueFromFile(source.locator, context);
     if (source.kind === 'jira') return continueFromJira(source.locator, context);
     return continueFromUrl(source.locator, context);
+  }
+  // Rules 45 to 45l: `/share push` attaches the current branch to a Jira ticket
+  // as one snapshot attachment through the `jira` destination adapter. It
+  // publishes nothing, starts no live updates, creates no share, and writes no
+  // owner entry. Rule 45d: it needs no service URL and no upload key. Rule 45l:
+  // it changes no local session entry.
+  async function pushSnapshot(action: string, context: ExtensionCommandContext) {
+    // Rules 45a and 45b: `push <kind> <ticket URL>`. The kind is a separate
+    // token and the ticket URL is the remainder of the argument. An unknown
+    // kind, a missing kind token, or a missing ticket URL is a usage error
+    // that starts no broker.
+    const argument = action.slice('push'.length).trim();
+    const spaceAt = argument.search(/\s/);
+    const kind = spaceAt === -1 ? argument : argument.slice(0, spaceAt);
+    const ticketUrl = spaceAt === -1 ? '' : argument.slice(spaceAt + 1).trim();
+    if (kind !== JIRA_KIND || !ticketUrl) throw new Error(PUSH_USAGE);
+    // Rule 45d with rules 43e and 43f: the site and the broker configuration.
+    const site = jiraSite();
+    const broker = jiraBroker();
+    // Rule 45c: the ticket URL follows rule 43b without a fragment, and rule
+    // 43c applies.
+    const { issueKey } = pushTicket(ticketUrl, site);
+    // Rules 41d and 45g: the attachment name comes from the local session
+    // identity, so one session pushes under one name.
+    const sessionId = (context.sessionManager as any).getSessionId?.();
+    if (!sessionId) throw new Error('This Pi version cannot supply the Pi session id; nothing was pushed');
+    const id = savedSessionId(sessionId);
+    const attachmentName = `${id}.snapshot.v1.json`;
+    // Rule 45e: the confirmation names the issue key and the attachment name.
+    // A decline starts no broker.
+    if (!await context.ui.confirm(`Attach a session snapshot to ${issueKey}?`, `The current branch is attached to ticket ${issueKey} as ${attachmentName}. Anyone who can read the ticket can read the branch. Nothing is published to the sharing service and the local session is unchanged.`)) return;
+    // Rules 45f and 45g: build the snapshot like the save, with the jira source
+    // and the rule 4h locator.
+    const locator = `${issueKey}/${attachmentName}`;
+    const snapshot = branchSnapshot(context, { kind: JIRA_KIND, locator }, id);
+    // Rules 45h and 45j: the adapter validates the snapshot against the rule 6
+    // and rule 8 limits before it starts the broker, and writes it as one
+    // attachment. An adapter error becomes an error.
+    try { await writeJiraSnapshot(locator, snapshot, { broker }); }
+    catch (error: any) {
+      if (error instanceof JiraAdapterError || error instanceof SnapshotError) throw new Error(error.message);
+      throw error;
+    }
+    // Rule 45k: the report names the issue key, the attachment name, and the
+    // `continue` command for the ticket. Rule 45i: a count over 2,000 names the
+    // import limit of rule 43h.
+    const limitNote = snapshot.records.length > IMPORT_RECORD_LIMIT
+      ? ` The attachment holds ${snapshot.records.length} records; /pishare continue imports at most ${IMPORT_RECORD_LIMIT}.`
+      : '';
+    context.ui.notify(`Pushed ${attachmentName} to ${issueKey}. Import it with /pishare continue --from jira ${site.origin}/browse/${issueKey}#${attachmentName}.${limitNote}`, 'info');
   }
   function put(record: any) { if (record) { pending.set(record.id, record); status(); } }
   function capture(context: ExtensionContext) {
@@ -620,7 +689,7 @@ export default async function (pi: ExtensionAPI) {
   // Pi 1.5 reserves /share for its own command, so this extension answers to
   // /pishare there and to /share on older versions; both take the same actions.
   const shareCommand = {
-    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | save | continue [--from share|url|file|jira] <locator>',
+    description: 'Share current session: start | upload | stop | status | revoke | delete | drafts on|off | save | push jira <ticket URL> | continue [--from share|url|file|jira] <locator>',
     handler: async (args, context) => {
       ctx = context;
       const action = args.trim() || 'status';
@@ -629,6 +698,8 @@ export default async function (pi: ExtensionAPI) {
         // Rule 20c: the save command is bound to the `file` destination adapter
         // and its input holds no destination kind.
         if (action === 'save' || action.startsWith('save ')) return await saveSnapshot(action, context);
+        // Rule 20d: the push command takes a destination kind token.
+        if (action === 'push' || action.startsWith('push ')) return await pushSnapshot(action, context);
         if (action === 'drafts on' || action === 'drafts off') {
           if (action === 'drafts off') {
             disableDrafts(); await flush();
@@ -665,7 +736,7 @@ export default async function (pi: ExtensionAPI) {
           if (action === 'delete') { share = undefined; pi.appendEntry(STATE, null); }
           status(); context.ui.notify(`Share ${action === 'delete' ? 'deleted' : 'revoked; use /pishare delete to remove stored data'}.`, 'info'); return;
         }
-        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|save|continue [--from share|url|file|jira] <locator>');
+        if (action !== 'start' && action !== 'upload') throw new Error('Usage: start|upload|stop|status|revoke|delete|drafts on|off|save|push jira <ticket URL>|continue [--from share|url|file|jira] <locator>');
         if (!await context.ui.confirm('Publish current session publicly?', 'The current branch, prompts, model thinking, source code and tool output will be readable by anyone on the internet. There is no automatic secret redaction. System prompts, thinking signatures, images and internal metadata are omitted. Previously published history is retained.')) return;
         if (!share) {
           const key = process.env.PI_SHARE_KEY;

@@ -46,7 +46,9 @@
 | **Pishare secret** | An upload key, an owner key, or a credential that a broker holds. An adapter never adds one to a snapshot. |
 | **Broker output** | The source content or write result that a broker returns. The adapter validates it before it uses it. |
 | **Site URL** | The configured base URL of a Jira site. |
+| **Site origin** | The scheme, host, and port of the configured Jira site URL. It holds no path. |
 | **Issue key** | The Jira issue identifier, for example `PROJ-123`. |
+| **Ticket** | A Jira issue. The words ticket and issue name the same thing. |
 | **Attachment name** | The file name of a Jira attachment. |
 | **Snapshot** | A versioned JSON document that holds publishable records for transfer between adapters. Snapshot `v1` is the only format. |
 | **Branch order** | The order of the entries in the current Pi branch, from the first entry to the last. A saved snapshot keeps that order. |

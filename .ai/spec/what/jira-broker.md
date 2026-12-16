@@ -10,8 +10,9 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 2. The broker MUST implement the read flow of `snapshot-contract.md` rules 18u and 18v. [PLANNED: #82]
 3. The broker MUST implement the write flow of `snapshot-contract.md` rules 19m to 19p. [PLANNED: #82]
 4. The broker MUST accept the locator as the one argument. For a write, it MUST read the snapshot as JSON from standard input. `snapshot-contract.md` rules 29f and 29g apply. [PLANNED: #82]
-5. The broker MUST accept a locator that holds the issue key alone, or the `snapshot-contract.md` rule 4h form. It MUST reject a locator with another form. [PLANNED: #82]
-6. The broker MUST print one JSON result to standard output. It MUST exit with status zero, also for a failure result. [PLANNED: #82]
+4a. The broker MUST select the flow from the standard input. An empty standard input names a read. Standard input that is not empty names a write. [PLANNED: #82]
+5. For a read, the broker MUST accept a locator that holds the issue key alone, or the `snapshot-contract.md` rule 4h form. For a write, it MUST accept only the rule 4h form. For another locator form, it MUST print a failure result. [PLANNED: #82]
+6. The broker MUST print one broker result to standard output. It MUST exit with status zero, also for a failure result. [PLANNED: #82]
 7. The broker MUST NOT print a credential to standard output or to standard error. [PLANNED: #82]
 8. The broker MUST run on Node 22.18 or later. It MUST use no dependency outside the Node standard library. [PLANNED: #82]
 
@@ -19,10 +20,10 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 
 9. The broker MUST talk to Jira Cloud REST directly over HTTPS. It MUST send the email address and the API token as Basic authentication credentials on every request. [PLANNED: #82]
 10. For a read, the broker MUST list the ticket attachments with `GET /rest/api/2/issue/<issue key>?fields=attachment`. [PLANNED: #82]
-11. For a read, the broker MUST download the attachment body from the `content` URI of that attachment. [PLANNED: #82]
+11. For a read, the broker MUST download the attachment body from the `content` URI of that attachment. It MUST reject a `content` URI whose origin differs from the site origin. It MUST reject a `content` URI that does not use HTTPS. [PLANNED: #82]
 12. The broker MUST reject a download whose media type is not the snapshot media type. It MUST compare the type and the subtype and MUST ignore media-type parameters. `snapshot-contract.md` rule 9a applies. [PLANNED: #82]
 13. The broker MUST stop a download when the attachment body exceeds 21 MiB. It MUST print a failure result. It MUST NOT print a result that holds partial content. [PLANNED: #82]
-14. For a write, the broker MUST upload the snapshot with `POST /rest/api/2/issue/<issue key>/attachments` as multipart form data. The file part MUST carry the attachment name and the snapshot media type. [PLANNED: #82]
+14. For a write, the broker MUST upload the snapshot with `POST /rest/api/2/issue/<issue key>/attachments` as multipart form data. The file part MUST carry the attachment name and the snapshot media type. The form field name MUST be `file`. [PLANNED: #82]
 15. For a write, the broker MUST send the `X-Atlassian-Token: no-check` header on the upload request. [PLANNED: #82]
 16. For a write, the broker MUST delete every same-name attachment on that ticket before the upload. It MUST delete one attachment with `DELETE /rest/api/2/attachments/<attachment id>`. `snapshot-contract.md` rule 19n applies. [PLANNED: #82]
 17. The broker MUST treat a `404` response as a missing ticket or a missing attachment. It MUST treat a `401` response as an authentication failure. It MUST treat a `403` response as a permission failure. It MUST treat another error status as a transport failure. Each case MUST become a failure result. [PLANNED: #82]
@@ -32,7 +33,7 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 18. The broker MUST read its configuration from one JSON file. The file MUST hold the fields `site`, `email`, and `token`. [PLANNED: #82]
 19. `site` MUST hold an absolute HTTPS URL with no path, query string, fragment, or user info. `email` and `token` MUST hold non-empty strings. [PLANNED: #82]
 20. The broker MUST read the config file from `<user home directory>/.pi-share-history/jira-broker.json` by default. The user home directory is the home directory of the user that starts the broker. [PLANNED: #82]
-21. When `PI_SHARE_JIRA_BROKER_CONFIG` is set, the broker MUST read the config file from that entry instead. The entry MUST hold an absolute path. [PLANNED: #82]
+21. When `PI_SHARE_JIRA_BROKER_CONFIG` is set, the broker MUST read the config file from that entry instead. The entry MUST hold an absolute path. An entry that is not an absolute path MUST print a failure result that names the entry. [PLANNED: #82]
 22. When the config file is missing, is not JSON, or holds an invalid value, the broker MUST print a failure result that names the problem. A missing field counts as an invalid value. It MUST NOT prompt for a credential. `snapshot-contract.md` rule 29e applies. [PLANNED: #82]
 23. The extension MUST NOT read the broker config file. It MUST NOT read `PI_SHARE_JIRA_BROKER_CONFIG`. `snapshot-contract.md` rule 29b applies. [PLANNED: #82]
 
@@ -45,22 +46,23 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 ### Tests
 
 27. The broker test suite MUST run the broker against a local fake HTTPS endpoint. It MUST NOT reach a live Jira site. [PLANNED: #82]
-28. The fake endpoint MUST serve the Jira Cloud REST response shapes. It MUST serve the issue response for `fields=attachment`, the attachment `content` URI, the multipart upload request, and the delete request. [PLANNED: #82]
+28. The fake endpoint MUST serve the Jira Cloud REST response shapes. It MUST serve the issue response for `fields=attachment`, the attachment `content` URI, the multipart upload request, and the delete request. It MUST reject an upload whose form field name is not `file`. [PLANNED: #82]
 29. Tests MUST cover a full read and a full write. They MUST cover a repeated write to one ticket. They MUST assert that the ticket holds exactly one attachment with that name. [PLANNED: #82]
 30. Tests MUST cover an authentication failure with status `401` and a permission failure with status `403`. [PLANNED: #82]
 31. Tests MUST cover a redirect response. They MUST assert that the broker follows no redirect. [PLANNED: #82]
 32. Tests MUST cover a ticket with no candidate attachment and a ticket with several candidate attachments. [PLANNED: #82]
-33. Tests MUST cover a missing ticket, a missing attachment, an upload failure, and a snapshot size that the site rejects. [PLANNED: #82]
+33. Tests MUST cover a missing ticket, a missing attachment, and an upload failure. They MUST also cover a wrong upload form field name and a snapshot size that the site rejects. [PLANNED: #82]
 34. Tests MUST cover a download whose media type is not the snapshot media type. [PLANNED: #82]
+34a. Tests MUST cover a `content` URI whose origin differs from the site origin. They MUST also cover a `content` URI that does not use HTTPS. [PLANNED: #82]
 35. Tests MUST cover an attachment that exceeds 21 MiB. They MUST assert that the broker returns no partial content. [PLANNED: #82]
-36. Tests MUST cover a missing config file and a config file that is not JSON. They MUST also cover a config file with a missing field and an invalid `site` value. [PLANNED: #82]
+36. Tests MUST cover a missing config file and a config file that is not JSON. They MUST also cover a config file with a missing field and an invalid `site` value. They MUST cover a `PI_SHARE_JIRA_BROKER_CONFIG` entry that is not an absolute path. [PLANNED: #82]
 37. Tests MUST assert that the broker sends the credential only to the site origin. They MUST assert that the result and standard error hold no credential. [PLANNED: #82]
 
 ### Release verification
 
 38. The repository MUST hold a release checklist for the broker. The checklist MUST require one round-trip run against a real Jira Cloud site before a release that ships a broker change. [PLANNED: #82]
 39. The round-trip run MUST push one snapshot to a test ticket with `/share push jira`. It MUST continue from that ticket with `/share continue --from jira`. [PLANNED: #82]
-40. A person MUST perform the round-trip run or observe it. The checklist record MUST name the site, the issue key, the date, and the outcome. [PLANNED: #82]
+40. A person MUST perform the round-trip run or observe it. The checklist record MUST name the site, the issue key, the date, and the outcome. The record MUST live in the repository with the checklist. [PLANNED: #82]
 41. The broker test suite MUST NOT depend on the round-trip run. [PLANNED: #82]
 
 ## Configuration Surface

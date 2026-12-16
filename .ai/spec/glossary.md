@@ -70,6 +70,8 @@
 | **Round-trip run** | One recorded push and continue against a real Jira Cloud site. The release checklist requires one run before a release that ships a broker change. |
 | **Release checklist** | The committed checklist for a broker release. It requires one recorded round-trip run. |
 | **Broker result** | The JSON object that a broker prints to standard output. A Jira source result holds `ok`, `issueKey`, `attachmentName`, `retrievedAt`, and `content`, or `ok` and `error`. |
+| **Failure result** | A broker result that holds `ok` false and an `error` field. |
+| **Broker script** | A broker path that ends in `.js` or in `.mjs`. The adapter starts it through `process.execPath` under rule 29i. |
 | **Ticket URL** | The `/browse/<issue key>` URL of a Jira issue. It MAY hold a fragment that names the attachment. The fragment text is the exact attachment name. `/share continue` reads the fragment. `/share push` rejects it. |
 | **Candidate attachment** | A Jira attachment whose name ends in `.snapshot.v1.json`. A ticket that names no attachment MUST hold exactly one candidate. |
 | **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |

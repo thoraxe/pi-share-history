@@ -65,6 +65,9 @@ Extension environment:
 - `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable or broker script. The `jira` kind starts it for each read. [DONE: #65]
 - `PI_SHARE_JIRA_SITE` also names the site that `/share push jira` writes to. [DONE: #66]
 - `PI_SHARE_JIRA_BROKER` also starts the broker for each push. [DONE: #66]
+
+Broker environment (read by the Jira broker, never by the extension):
+
 - Broker configuration — the broker reads one JSON config file that holds `site`, `email`, and `token`. The default path is `<user home directory>/.pi-share-history/jira-broker.json`. `PI_SHARE_JIRA_BROKER_CONFIG` overrides the path. The extension reads none of these entries. [PLANNED: #82]
 
 ## Constraints

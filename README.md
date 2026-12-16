@@ -279,6 +279,7 @@ Tests cover server authentication, publisher isolation, persistence across resta
 
 - `extension/index.ts` — Pi commands and live synchronization.
 - `extension/records.mjs` — upload allowlist and truncation.
+- `broker/` — the reference Jira broker CLI for `/share push jira` and `/share continue --from jira`, with its own [install README](broker/README.md) and release checklist.
 - `server/index.mjs` — HTTP API, SQLite persistence, schema migrations, and SSE.
 - `web/` — read-only browser viewer, with locally bundled Markdown parser and sanitizer.
 - `scripts/vendor-web.mjs` — reproduce the bundled browser libraries from pinned dev dependencies.

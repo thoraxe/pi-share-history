@@ -21,7 +21,7 @@ Pi share history has two parts: a Pi extension that captures and uploads session
 7c. The extension also pushes one snapshot to a Jira ticket through a local credential broker. [DONE: #66]
 8. The service (`server/`) validates configuration, owns the SQLite database, exposes the HTTP API, and fans out live invalidations over SSE.
 9. The browser client (`web/`) renders the directory and transcripts, follows live updates, and applies presentation-only Markdown and theme choices.
-9a. The Jira broker (`broker/`) implements the broker contract against Jira Cloud. It holds the Atlassian credential and reads its own config file. [PLANNED: #82]
+9a. The Jira broker (`broker/`) implements the broker contract against Jira Cloud. It holds the Atlassian credential and reads its own config file. [DONE: #82]
 
 ### Publication lifecycle
 
@@ -68,7 +68,7 @@ Extension environment:
 
 Broker environment (read by the Jira broker, never by the extension):
 
-- Broker configuration — the broker reads one JSON config file that holds `site`, `email`, and `token`. The default path is `<user home directory>/.pi-share-history/jira-broker.json`. `PI_SHARE_JIRA_BROKER_CONFIG` overrides the path. The extension reads none of these entries. [PLANNED: #82]
+- Broker configuration — the broker reads one JSON config file that holds `site`, `email`, and `token`. The default path is `<user home directory>/.pi-share-history/jira-broker.json`. `PI_SHARE_JIRA_BROKER_CONFIG` overrides the path. The extension reads none of these entries. [DONE: #82]
 
 ## Constraints
 

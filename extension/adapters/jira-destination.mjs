@@ -4,16 +4,15 @@
 // with rules 45 to 45l of `share-lifecycle.md`. The adapter sends no HTTP
 // request and no credential.
 
-import { spawn } from 'node:child_process';
 import { MAX_SNAPSHOT_BYTES, printable, validateSnapshot } from '../snapshot.mjs';
-import { AdapterError, attachmentNameError, brokerField } from './jira-source.mjs';
+import { AdapterError, attachmentNameError, brokerField, startBroker } from './jira-source.mjs';
 
 export const ADAPTER_KIND = 'jira';
-// Rule 29f: the broker stops after 5 seconds.
-export const TIMEOUT_MS = 5000;
+// Rules 29f and 29h: the broker stops after 60 seconds.
+export const TIMEOUT_MS = 60000;
 // Test-only timeout seam, like `__testTimeout` in the `jira` source adapter.
 // The extension never reads or writes this object, so production always uses
-// the 5 s stop. A test sets `ms` to keep the suite fast.
+// the 60 s stop. A test sets `ms` to keep the suite fast.
 export const __testTimeout = { ms: undefined };
 // Rule 8: the record bodies serialize to at most 20 MiB.
 const MAX_RECORD_BODY_BYTES = 20 * 1024 * 1024;
@@ -37,7 +36,7 @@ function parseLocator(locator) {
 }
 
 // Rules 19j to 19t and 29a to 30: one broker call, one argument, the snapshot
-// as JSON on standard input, a 5-second stop, and one result or one adapter
+// as JSON on standard input, a 60-second stop, and one result or one adapter
 // error. `options` carries the configured `broker` path and the test seams.
 export function writeSnapshot(locator, snapshot, options = {}) {
   let parsed;
@@ -94,13 +93,14 @@ export function writeSnapshot(locator, snapshot, options = {}) {
       return;
     }
 
-    // Rules 29f and 19l: no shell, and the locator as the one argument.
+    // Rules 29f, 29i, and 19l: no shell, the locator as the one argument, a
+    // broker script started through the Node executable.
     let child;
-    try { child = spawn(broker, [String(locator)], { shell: false, stdio: ['pipe', 'pipe', 'pipe'] }); }
+    try { child = startBroker(broker, locator); }
     catch (error) { settle(reject)(new AdapterError(shown, `the broker cannot start: ${error.code || error.message}`)); return; }
     child.on('error', error => settle(reject)(new AdapterError(shown, `the broker cannot start: ${error.code || error.message}`)));
 
-    // Rule 29f: stop the broker after the timeout.
+    // Rules 29f and 29h: stop the broker after the timeout.
     timer = setTimeout(() => {
       child.kill('SIGKILL');
       settle(reject)(new AdapterError(shown, `the broker did not exit within ${timeoutMs} ms`));

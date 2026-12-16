@@ -21,6 +21,7 @@ Pi share history has two parts: a Pi extension that captures and uploads session
 7c. The extension also pushes one snapshot to a Jira ticket through a local credential broker. [DONE: #66]
 8. The service (`server/`) validates configuration, owns the SQLite database, exposes the HTTP API, and fans out live invalidations over SSE.
 9. The browser client (`web/`) renders the directory and transcripts, follows live updates, and applies presentation-only Markdown and theme choices.
+9a. The Jira broker (`broker/`) implements the broker contract against Jira Cloud. It holds the Atlassian credential and reads its own config file. [PLANNED: #82]
 
 ### Publication lifecycle
 
@@ -61,9 +62,10 @@ Extension environment:
 - `PI_SHARE_FILE_ROOT` — source root directory for the `file` kind. It holds the files that `/share continue --from file` reads. [DONE: #67]
 - `PI_SHARE_FILE_ROOT` also holds the files that `/share save` writes. [DONE: #72]
 - `PI_SHARE_JIRA_SITE` — the Jira site URL, an absolute HTTPS URL that holds no path, query string, fragment, or user info. The `jira` kind reads attachments from this site. [DONE: #65]
-- `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable. The `jira` kind starts it for each read. [DONE: #65]
+- `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable or broker script. The `jira` kind starts it for each read. [DONE: #65]
 - `PI_SHARE_JIRA_SITE` also names the site that `/share push jira` writes to. [DONE: #66]
 - `PI_SHARE_JIRA_BROKER` also starts the broker for each push. [DONE: #66]
+- Broker configuration — the broker reads one JSON config file that holds `site`, `email`, and `token`. The default path is `<user home directory>/.pi-share-history/jira-broker.json`. `PI_SHARE_JIRA_BROKER_CONFIG` overrides the path. The extension reads none of these entries. [PLANNED: #82]
 
 ## Constraints
 
@@ -80,3 +82,4 @@ Extension environment:
 | #72 | Add `/share save` to write a snapshot file under `PI_SHARE_FILE_ROOT`. |
 | #65 | Add `PI_SHARE_JIRA_SITE` and `PI_SHARE_JIRA_BROKER` for the `jira` source kind. |
 | #66 | Add `/share push jira` to attach a snapshot to a Jira ticket. |
+| #82 | Add the Jira broker CLI, its config file, and the release checklist. |

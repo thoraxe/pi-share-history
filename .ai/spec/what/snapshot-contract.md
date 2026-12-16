@@ -127,11 +127,14 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 29e. A missing or unauthenticated broker MUST be an adapter error. The adapter MUST NOT prompt for a credential. [DONE: #63]
 29f. The adapter MUST start the broker without a shell. It MUST pass the locator as one argument. It MUST take the broker path from configuration. The adapter MUST stop the broker after 5 seconds and MUST report an adapter error. [DONE: #63]
 29g. A destination adapter MUST pass the snapshot to the broker as JSON on standard input. The broker MUST return one write result or one error. The write result MUST hold a boolean `ok`. The adapter MUST map the write result to the rule 19 result. A zero exit status without a result MUST be an adapter error. A broker error MUST become the adapter error in rule 26. [DONE: #63]
+29h. For the `jira` source and destination adapters, the broker stop in rule 29f is 60 seconds, not 5 seconds. The stop applies to the source read and to the destination write. [PLANNED: #82]
+29i. When the broker path ends in `.js` or in `.mjs`, the adapter MUST start the broker through the Node executable. The arguments MUST be the broker path and the locator. The locator stays the one argument of rule 29f. [PLANNED: #82]
 30. The adapter MUST treat broker output as untrusted. It MUST validate the shape of broker output before it maps the output to a snapshot or a result. [DONE: #63]
 31. Tests MUST cover each adapter kind, a version mismatch, and a record field outside the allowlist. Tests MUST cover an unknown top-level field, an unknown kind, and a missing broker. Tests MUST assert that a snapshot holds no configured source credential or destination credential in any field name or field value. [PLANNED: #63]
 31a. Tests MUST cover a redirect, a foreign origin, and plain HTTP to a non-loopback origin. Tests MUST assert that an unknown kind causes no request and no file read. Tests MUST assert that malformed broker output becomes an adapter error. Tests MUST assert that a source adapter fails on an oversize source with no partial snapshot. Tests MUST assert that a reader applies its own limits and names both versions. [PLANNED: #63]
 31b. Tests MUST cover an empty snapshot, the `created` and `updated` derivation, the filename form, and a wrong `limits` type. Tests MUST cover the ISO 8601 `Z` form, unique record ids, and a stable derived `session.id`. Tests MUST assert that an adapter does not receive the broker credential. Tests MUST cover a zero exit status without a broker result and the rule 19b batch split. [PLANNED: #63]
 31c. Tests MUST assert that a snapshot holds no owner key, upload key, owner entry, import marker, or draft. Tests MUST assert that a snapshot holds no local session path, image data, signature, or provider payload. [PLANNED: #63]
+31d. Tests MUST cover a broker path that ends in `.js` or in `.mjs`. They MUST assert that the adapter starts the broker through the Node executable. [PLANNED: #82]
 
 ## Configuration Surface
 
@@ -153,9 +156,9 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 - Destination locator form: rule 19 defines `share`. Rule 19d defines `file`. Rule 19k defines `jira`.
 - Destination kinds in `v1`: `share`, `file`, and `jira`. The extension rejects a destination kind that no adapter provides.
 - Configuration entry names: the adapter ticket defines each name.
-- Credential broker: a local CLI process. The broker owns its credential. The adapter starts it without a shell.
-- Jira source read: one broker call with one argument, a 5-second broker stop, and no credential from the adapter. `PI_SHARE_JIRA_SITE` holds the site URL and holds no path, query string, fragment, or user info. `PI_SHARE_JIRA_BROKER` holds the broker path.
-- Jira destination write: one broker call with one argument and the snapshot on standard input. The broker stop is 5 seconds. The adapter sends no credential. The broker uploads one attachment and replaces an existing attachment with the same name.
+- Credential broker: a local CLI process. The broker owns its credential. The adapter starts it without a shell. A broker path that ends in `.js` or in `.mjs` starts through the Node executable under rule 29i.
+- Jira source read: one broker call with one argument, a 60-second broker stop under rule 29h, and no credential from the adapter. `PI_SHARE_JIRA_SITE` holds the site URL and holds no path, query string, fragment, or user info. `PI_SHARE_JIRA_BROKER` holds the broker path.
+- Jira destination write: one broker call with one argument and the snapshot on standard input. The broker stop is 60 seconds under rule 29h. The adapter sends no credential. The broker uploads one attachment and replaces an existing attachment with the same name.
 
 ## Constraints
 
@@ -179,5 +182,6 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 | #72 | Add the `file` destination write and the `/share save` command. |
 | #65 | Add the `jira` source locator, the `jira` broker contract, and the `jira` source transport rules. |
 | #66 | Add the `jira` destination write, the `/share push` command, and the `jira` broker write contract. |
+| #82 | Raise the `jira` broker stop to 60 seconds and start a broker script through the Node executable. |
 
 The contract ships in #63. Adapter tickets #64 through #72 implement it and close these markers as `[DONE]`.

@@ -12,6 +12,7 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 4. The broker MUST accept the locator as the one argument. For a write, it MUST read the snapshot as JSON from standard input. `snapshot-contract.md` rules 29f and 29g apply. [PLANNED: #82]
 4a. The broker MUST select the flow from the standard input. An empty standard input names a read. Standard input that is not empty names a write. [PLANNED: #82]
 5. For a read, the broker MUST accept a locator that holds the issue key alone, or the `snapshot-contract.md` rule 4h form. For a write, it MUST accept only the rule 4h form. For another locator form, it MUST print a failure result. [PLANNED: #82]
+5a. The broker MUST print a failure result for a wrong argument count. It MUST print a failure result for standard input that is not a JSON object. [PLANNED: #82]
 6. The broker MUST print one broker result to standard output. It MUST exit with status zero, also for a failure result. [PLANNED: #82]
 7. The broker MUST NOT print a credential to standard output or to standard error. [PLANNED: #82]
 8. The broker MUST run on Node 22.18 or later. It MUST use no dependency outside the Node standard library. [PLANNED: #82]
@@ -52,10 +53,12 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 31. Tests MUST cover a redirect response. They MUST assert that the broker follows no redirect. [PLANNED: #82]
 32. Tests MUST cover a ticket with no candidate attachment and a ticket with several candidate attachments. [PLANNED: #82]
 33. Tests MUST cover a missing ticket, a missing attachment, and an upload failure. They MUST also cover a wrong upload form field name and a snapshot size that the site rejects. [PLANNED: #82]
+33a. Tests MUST cover another locator form for a read and for a write. They MUST also cover a write whose locator holds the issue key alone. [PLANNED: #82]
+33b. Tests MUST cover a wrong argument count. They MUST cover a write whose standard input is not a JSON object. [PLANNED: #82]
 34. Tests MUST cover a download whose media type is not the snapshot media type. [PLANNED: #82]
 34a. Tests MUST cover a `content` URI whose origin differs from the site origin. They MUST also cover a `content` URI that does not use HTTPS. [PLANNED: #82]
 35. Tests MUST cover an attachment that exceeds 21 MiB. They MUST assert that the broker returns no partial content. [PLANNED: #82]
-36. Tests MUST cover a missing config file and a config file that is not JSON. They MUST also cover a config file with a missing field and an invalid `site` value. They MUST cover a `PI_SHARE_JIRA_BROKER_CONFIG` entry that is not an absolute path. [PLANNED: #82]
+36. Tests MUST cover a missing config file and a config file that is not JSON. They MUST also cover a config file with a missing field and an invalid `site` value. They MUST cover a `PI_SHARE_JIRA_BROKER_CONFIG` entry that is not an absolute path. They MUST also cover an empty `email` value and an empty `token` value. [PLANNED: #82]
 37. Tests MUST assert that the broker sends the credential only to the site origin. They MUST assert that the result and standard error hold no credential. [PLANNED: #82]
 
 ### Release verification

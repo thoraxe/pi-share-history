@@ -33,7 +33,7 @@ function snapshotFor(records = [{ id: 'r1', kind: 'user', timestamp: 17647560000
   };
 }
 
-const ENV = ['NODE_OPTIONS', 'PI_SHARE_FAKE_BROKER_MODE', 'PI_SHARE_FAKE_BROKER_ERROR', 'PI_SHARE_FAKE_BROKER_LOG', 'PI_SHARE_FAKE_BROKER_STORE', 'PI_SHARE_FAKE_BROKER_TOKEN'];
+const ENV = ['NODE_OPTIONS', 'PI_SHARE_FAKE_BROKER_FLOW', 'PI_SHARE_FAKE_BROKER_MODE', 'PI_SHARE_FAKE_BROKER_ERROR', 'PI_SHARE_FAKE_BROKER_LOG', 'PI_SHARE_FAKE_BROKER_STORE', 'PI_SHARE_FAKE_BROKER_TOKEN'];
 
 // Configures the fake broker in write mode through the environment and
 // restores every entry after the test. `readLog` returns the argument of each

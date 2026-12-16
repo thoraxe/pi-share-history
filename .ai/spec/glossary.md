@@ -45,7 +45,7 @@
 | **Publisher** | A Pi user who runs the extension against the service. |
 | **Pishare secret** | An upload key, an owner key, or a credential that a broker holds. An adapter never adds one to a snapshot. |
 | **Broker output** | The source content or write result that a broker returns. The adapter validates it before it uses it. |
-| **Site URL** | The configured base URL of a Jira site. |
+| **Site URL** | The configured base URL of a Jira site. The extension reads `PI_SHARE_JIRA_SITE`. The broker reads `site` in its config file. |
 | **Site origin** | The scheme, host, and port of the configured Jira site URL. It holds no path. |
 | **Issue key** | The Jira issue identifier, for example `PROJ-123`. |
 | **Ticket** | A Jira issue. The words ticket and issue name the same thing. |
@@ -64,7 +64,14 @@
 | **Locator** | The source or destination address that an adapter uses. It holds no credential. |
 | **Loopback** | `localhost`, `127.0.0.1`, or `[::1]`. |
 | **Credential broker** | A local CLI process that holds a credential and returns source content or a write result. The adapter never receives the credential. |
+| **Jira broker** | The reference broker CLI in `broker/`. It implements the broker contract against Jira Cloud. It holds the Atlassian credential. |
+| **Broker configuration** | The JSON file that holds `site`, `email`, and `token` for the Jira broker. The default path is `<user home directory>/.pi-share-history/jira-broker.json`. `PI_SHARE_JIRA_BROKER_CONFIG` overrides the path. Only the broker reads it. |
+| **API token** | The Atlassian token in the broker configuration. The broker pairs it with the email address for Jira Cloud Basic authentication. |
+| **Round-trip run** | One recorded push and continue against a real Jira Cloud site. The release checklist requires one run before a release that ships a broker change. |
+| **Release checklist** | The committed checklist for a broker release. It requires one recorded round-trip run. |
 | **Broker result** | The JSON object that a broker prints to standard output. A Jira source result holds `ok`, `issueKey`, `attachmentName`, `retrievedAt`, and `content`, or `ok` and `error`. |
+| **Failure result** | A broker result that holds `ok` false and an `error` field. |
+| **Broker script** | A broker path that ends in `.js` or in `.mjs`. The adapter starts it through `process.execPath` under rule 29i. |
 | **Ticket URL** | The `/browse/<issue key>` URL of a Jira issue. It MAY hold a fragment that names the attachment. The fragment text is the exact attachment name. `/share continue` reads the fragment. `/share push` rejects it. |
 | **Candidate attachment** | A Jira attachment whose name ends in `.snapshot.v1.json`. A ticket that names no attachment MUST hold exactly one candidate. |
 | **Adapter error** | One error result from an adapter. It names the adapter kind and the locator without a credential, query string, or fragment. An unsupported-adapter error names an unknown kind. |

@@ -27,6 +27,8 @@
 //   locator names no attachment.
 // - PI_SHARE_FAKE_BROKER_ERROR: the failure text of the `fail` mode.
 // - PI_SHARE_FAKE_BROKER_LOG: a file that records each start and its argument.
+// - PI_SHARE_FAKE_BROKER_STDIN_LOG: a file that records what a read received on
+//   standard input (rule 29j).
 // - PI_SHARE_FAKE_BROKER_TOKEN: a decoy credential the broker never prints.
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -59,6 +61,14 @@ const readStore = () => (storePath && existsSync(storePath)) ? JSON.parse(readFi
 // and 46a) and that a rejected locator starts no broker (rules 44b and 46d).
 if (process.env.PI_SHARE_FAKE_BROKER_LOG) {
   appendFileSync(process.env.PI_SHARE_FAKE_BROKER_LOG, `${JSON.stringify([locator])}\n`);
+}
+
+// Rule 29j: a source read gives the broker an empty standard input. The test
+// records what the broker received on standard input, so it can assert that
+// the input is empty. This runs only for a read, so it cannot consume the
+// snapshot of a write. The adapter closes the pipe, so this read cannot hang.
+if (flow !== 'write' && process.env.PI_SHARE_FAKE_BROKER_STDIN_LOG) {
+  appendFileSync(process.env.PI_SHARE_FAKE_BROKER_STDIN_LOG, readFileSync(0, 'utf8'));
 }
 
 // Rules 29g and 19l: the write flow receives the snapshot as JSON on standard

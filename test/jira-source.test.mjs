@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -33,7 +33,7 @@ function contentFor(records = [{ id: 'r1', kind: 'user', timestamp: 176475600000
   };
 }
 
-const ENV = ['NODE_OPTIONS', 'PI_SHARE_FAKE_BROKER_MODE', 'PI_SHARE_FAKE_BROKER_CONTENT', 'PI_SHARE_FAKE_BROKER_CANDIDATE', 'PI_SHARE_FAKE_BROKER_ERROR', 'PI_SHARE_FAKE_BROKER_LOG', 'PI_SHARE_FAKE_BROKER_TOKEN'];
+const ENV = ['NODE_OPTIONS', 'PI_SHARE_FAKE_BROKER_MODE', 'PI_SHARE_FAKE_BROKER_CONTENT', 'PI_SHARE_FAKE_BROKER_CANDIDATE', 'PI_SHARE_FAKE_BROKER_ERROR', 'PI_SHARE_FAKE_BROKER_LOG', 'PI_SHARE_FAKE_BROKER_STDIN_LOG', 'PI_SHARE_FAKE_BROKER_TOKEN'];
 
 // Writes the content body, configures the fake broker through the environment,
 // and restores every entry after the test. `readLog` returns the argument of
@@ -44,11 +44,13 @@ function withBroker(t, { mode = 'ok', content, candidate, error } = {}) {
   const contentPath = join(dir, 'content.json');
   writeFileSync(contentPath, JSON.stringify(content ?? contentFor()));
   const log = join(dir, 'broker.log');
+  const stdinLog = join(dir, 'stdin.log');
   const previous = new Map(ENV.map(name => [name, process.env[name]]));
   process.env.NODE_OPTIONS = `--import ${FIXTURE}`;
   process.env.PI_SHARE_FAKE_BROKER_MODE = mode;
   process.env.PI_SHARE_FAKE_BROKER_CONTENT = contentPath;
   process.env.PI_SHARE_FAKE_BROKER_LOG = log;
+  process.env.PI_SHARE_FAKE_BROKER_STDIN_LOG = stdinLog;
   process.env.PI_SHARE_FAKE_BROKER_TOKEN = TOKEN;
   if (candidate !== undefined) process.env.PI_SHARE_FAKE_BROKER_CANDIDATE = candidate;
   if (error !== undefined) process.env.PI_SHARE_FAKE_BROKER_ERROR = error;
@@ -60,6 +62,7 @@ function withBroker(t, { mode = 'ok', content, candidate, error } = {}) {
   });
   return {
     readLog: () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)),
+    readStdin: () => (existsSync(stdinLog) ? readFileSync(stdinLog, 'utf8') : undefined),
   };
 }
 
@@ -132,11 +135,58 @@ test('the jira source rejects a result that names another issue or attachment (1
   await assert.rejects(read('PROJ-1'), /the attachment name must be a bare file name/);
 });
 
-test('the jira source stops a broker that does not exit and reports a timeout (29f)', async (t) => {
-  assert.equal(TIMEOUT_MS, 5000);
+test('the jira source stops a broker that does not exit and reports a timeout (29f, 29h)', async (t) => {
+  assert.equal(TIMEOUT_MS, 60000);
   withBroker(t, { mode: 'hang' });
-  // The test passes a short seam so the 5 s production value stays fixed.
+  // The test passes a short seam so the 60 s production value stays fixed.
   await assert.rejects(read('PROJ-1', { timeoutMs: 200 }), /jira: PROJ-1: the broker did not exit within 200 ms/);
+});
+
+test('the jira source starts a broker script through process.execPath (29i, 31d)', async (t) => {
+  // The broker path ends in `.js` and in `.mjs`, so rule 29i applies. The
+  // copies drop the shebang line: a broker that the adapter spawned directly
+  // could not run, so a completed read proves that the adapter used
+  // `process.execPath`. The `NODE_OPTIONS` preload stays unset, unlike the
+  // binary-path tests above.
+  const dir = mkdtempSync(join(tmpdir(), 'pi-jira-script-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A `.js` copy needs a package.json that marks the directory as ESM.
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+  const source = readFileSync(fileURLToPath(FIXTURE), 'utf8').split('\n').slice(1).join('\n');
+  const scripts = ['.js', '.mjs'].map(extension => {
+    const path = join(dir, `broker${extension}`);
+    writeFileSync(path, source);
+    return path;
+  });
+  const contentPath = join(dir, 'content.json');
+  writeFileSync(contentPath, JSON.stringify(contentFor()));
+  // The binary-path tests above register `t.after` hooks per `withBroker`
+  // call, and those hooks run in registration order. A test that calls
+  // `withBroker` more than once can so leave a stale entry that points at a
+  // removed directory. Clear every fake-broker entry, so the script runs with
+  // only the two entries it needs.
+  const previous = Object.fromEntries(['NODE_OPTIONS', ...Object.keys(process.env).filter(name => name.startsWith('PI_SHARE_FAKE_BROKER'))].map(name => [name, process.env[name]]));
+  for (const name of Object.keys(previous)) delete process.env[name];
+  process.env.PI_SHARE_FAKE_BROKER_MODE = 'ok';
+  process.env.PI_SHARE_FAKE_BROKER_CONTENT = contentPath;
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  for (const broker of scripts) {
+    const snapshot = await read('PROJ-1/report.snapshot.v1.json', { broker });
+    assert.equal(snapshot.source.locator, 'PROJ-1/report.snapshot.v1.json', broker);
+    assert.equal(snapshot.records[0].text, 'hello', broker);
+  }
+});
+
+test('a source read gives the broker an empty standard input (29j, 31e)', async (t) => {
+  const broker = withBroker(t, {});
+  await read('PROJ-1/report.snapshot.v1.json');
+  // The fake broker records what it received on standard input. A source read
+  // must give it an empty standard input, so the log file exists and is empty.
+  assert.equal(broker.readStdin(), '');
 });
 
 test('the jira source stops broker output above 21 MiB with no partial snapshot (18y, 8)', async (t) => {

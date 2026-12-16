@@ -202,7 +202,7 @@ The publisher drives every state transition from inside Pi through a command. Th
 - Save filename pattern: `<session id>.snapshot.v1.json` under `PI_SHARE_FILE_ROOT`. `/share save` takes no locator.
 - Snapshot HTTPS trust: tests use a committed certificate and key. The test process trusts that certificate. The certificate MUST stay valid for at least 20 years after the commit date. Production accepts only a certificate that verifies.
 - `PI_SHARE_JIRA_SITE` — the Jira site URL for the `jira` source and destination kinds. It MUST be an absolute HTTPS URL that holds no path, query string, fragment, or user info. The `jira` locator origin MUST match it.
-- `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable. The adapter starts it for each read and each write.
+- `PI_SHARE_JIRA_BROKER` — the absolute path of the Jira broker executable or broker script. The adapter starts it for each read and each write.
 - `push` destination kinds: `jira`.
 - Push attachment name: `<session id>.snapshot.v1.json` on the ticket. `/share push jira` derives it from the local session identity under rule 41d.
 - Idle wait: 60 seconds, overridable for tests.
@@ -225,3 +225,4 @@ The publisher drives every state transition from inside Pi through a command. Th
 | #72 | Save a local snapshot file with `/share save`. |
 | #65 | Continue from a Jira attachment with `--from jira`. |
 | #66 | Push a snapshot to a Jira ticket with `/share push jira`. |
+| #82 | Name the broker script path form for `PI_SHARE_JIRA_BROKER`. |

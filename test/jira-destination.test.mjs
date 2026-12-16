@@ -6,7 +6,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TIMEOUT_MS, writeSnapshot } from '../extension/adapters/jira-destination.mjs';
 import { AdapterError } from '../extension/adapters/jira-source.mjs';
-
 // Rule 46: the fake broker replaces a live Jira instance. The tests start it
 // through `process.execPath` with `NODE_OPTIONS=--import`, so one shell-free
 // spawn works on every platform (rule 29f). The locator is the one argument
@@ -140,11 +139,52 @@ test('the jira destination rejects a result that names another issue or attachme
   await assert.rejects(write(LOCATOR, snapshotFor()), /broker attachment name "other\.json" differs from the locator attachment name/);
 });
 
-test('the jira destination stops a broker that does not exit and reports a timeout (29f, 46g)', async (t) => {
-  assert.equal(TIMEOUT_MS, 5000);
+test('the jira destination stops a broker that does not exit and reports a timeout (29f, 29h, 46g)', async (t) => {
+  assert.equal(TIMEOUT_MS, 60000);
   withBroker(t, { mode: 'hang' });
-  // The test passes a short seam so the 5 s production value stays fixed.
+  // The test passes a short seam so the 60 s production value stays fixed.
   await assert.rejects(write(LOCATOR, snapshotFor(), { timeoutMs: 200 }), /jira: PROJ-1\/sess-1\.snapshot\.v1\.json: the broker did not exit within 200 ms/);
+});
+
+test('the jira destination starts a broker script through process.execPath (29i, 31d)', async (t) => {
+  // The broker path ends in `.js` and in `.mjs`, so rule 29i applies. The
+  // copies drop the shebang line: a broker that the adapter spawned directly
+  // could not run, so a completed write proves that the adapter used
+  // `process.execPath`. The `NODE_OPTIONS` preload stays unset, unlike the
+  // binary-path tests above.
+  const dir = mkdtempSync(join(tmpdir(), 'pi-jira-write-script-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A `.js` copy needs a package.json that marks the directory as ESM.
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+  const source = readFileSync(fileURLToPath(FIXTURE), 'utf8').split('\n').slice(1).join('\n');
+  const scripts = ['.js', '.mjs'].map(extension => {
+    const path = join(dir, `broker${extension}`);
+    writeFileSync(path, source);
+    return path;
+  });
+  const storePath = join(dir, 'store.json');
+  // The binary-path tests above register `t.after` hooks per `withBroker`
+  // call, and those hooks run in registration order. A test that calls
+  // `withBroker` more than once can so leave a stale entry that points at a
+  // removed directory. Clear every fake-broker entry, so the script runs with
+  // only the entries it needs.
+  const previous = Object.fromEntries(['NODE_OPTIONS', ...Object.keys(process.env).filter(name => name.startsWith('PI_SHARE_FAKE_BROKER'))].map(name => [name, process.env[name]]));
+  for (const name of Object.keys(previous)) delete process.env[name];
+  process.env.PI_SHARE_FAKE_BROKER_MODE = 'ok';
+  process.env.PI_SHARE_FAKE_BROKER_FLOW = 'write';
+  process.env.PI_SHARE_FAKE_BROKER_STORE = storePath;
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  for (const broker of scripts) {
+    const result = await write(LOCATOR, snapshotFor(), { broker });
+    assert.deepEqual(result, { locator: LOCATOR, ok: true }, broker);
+    // The script broker stored the snapshot from standard input (rule 29g).
+    const ticket = JSON.parse(readFileSync(storePath, 'utf8'))['PROJ-1'];
+    assert.equal(ticket.filter(att => att.attachmentName === 'sess-1.snapshot.v1.json').length, 1, broker);
+  }
 });
 
 test('the jira destination validates the snapshot before it starts the broker (19s, 25, 6, 6b, 8, 45h, 46k)', async (t) => {

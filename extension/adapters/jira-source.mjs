@@ -8,11 +8,11 @@ import { spawn } from 'node:child_process';
 import { MAX_SNAPSHOT_BYTES, printable, validateSnapshot } from '../snapshot.mjs';
 
 export const ADAPTER_KIND = 'jira';
-// Rule 29f: the broker stops after 5 seconds.
-export const TIMEOUT_MS = 5000;
+// Rules 29f and 29h: the broker stops after 60 seconds.
+export const TIMEOUT_MS = 60000;
 // Test-only timeout seam, like `__testTrust` in the `https` source adapter.
 // The extension never reads or writes this object, so production always uses
-// the 5 s stop. A test sets `ms` to keep the suite fast.
+// the 60 s stop. A test sets `ms` to keep the suite fast.
 export const __testTimeout = { ms: undefined };
 // Rule 8: the record bodies serialize to at most 20 MiB.
 const MAX_RECORD_BODY_BYTES = 20 * 1024 * 1024;
@@ -76,7 +76,19 @@ function sessionIdOf(siteOrigin, issueKey, attachmentName) {
   return createHash('sha256').update(identity, 'utf8').digest('hex');
 }
 
-// Rules 18s to 18z and 29a to 30: one broker call, one argument, a 5-second
+// Rules 29f and 29i: start the broker without a shell. The locator is the one
+// argument. A broker script, a path that ends in `.js` or in `.mjs`, starts
+// through `process.execPath`, the Node executable that runs the extension; its
+// arguments are the broker path and the locator. A broker executable starts
+// directly.
+export function startBroker(broker, locator) {
+  const script = /\.(?:js|mjs)$/i.test(broker);
+  const command = script ? process.execPath : broker;
+  const args = script ? [broker, String(locator)] : [String(locator)];
+  return spawn(command, args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
+// Rules 18s to 18z and 29a to 30: one broker call, one argument, a 60-second
 // stop, and one validated snapshot or one adapter error. `options` carries the
 // configured `broker` path, the configured `siteOrigin`, and the test seams.
 export function readSnapshot(locator, options = {}) {
@@ -95,13 +107,17 @@ export function readSnapshot(locator, options = {}) {
     if (typeof broker !== 'string' || !broker) { settle(reject)(new AdapterError(shown, 'the broker path is missing from configuration')); return; }
     if (typeof options.siteOrigin !== 'string' || !options.siteOrigin) { settle(reject)(new AdapterError(shown, 'the configured site origin is missing')); return; }
 
-    // Rule 29f: no shell, and the locator as the one argument.
+    // Rules 29f and 29i: no shell, the locator as the one argument, and a
+    // broker script started through the Node executable.
     let child;
-    try { child = spawn(broker, [String(locator)], { shell: false, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    try { child = startBroker(broker, locator); }
     catch (error) { settle(reject)(new AdapterError(shown, `the broker cannot start: ${error.code || error.message}`)); return; }
     child.on('error', error => settle(reject)(new AdapterError(shown, `the broker cannot start: ${error.code || error.message}`)));
+    // Rule 29j: a source read gives the broker an empty standard input.
+    child.stdin.on('error', () => {});
+    child.stdin.end('');
 
-    // Rule 29f: stop the broker after the timeout.
+    // Rules 29f and 29h: stop the broker after the timeout.
     timer = setTimeout(() => {
       child.kill('SIGKILL');
       settle(reject)(new AdapterError(shown, `the broker did not exit within ${timeoutMs} ms`));

@@ -130,6 +130,7 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 29h. For the `jira` source and destination adapters, the broker stop in rule 29f is 60 seconds, not 5 seconds. The stop applies to the source read and to the destination write. [DONE: #82]
 29i. When the broker path ends in `.js` or in `.mjs`, the adapter MUST start the broker through `process.execPath`. `process.execPath` is the Node executable that runs the extension. The arguments MUST be the broker path and the locator. The locator stays the one argument of rule 29f. [DONE: #82]
 29j. For a source read, the adapter MUST give the broker an empty standard input. [DONE: #82]
+29k. Rule 24 does not apply to the `jira` broker download redirect. `jira-broker.md` rules 11b to 11d define that redirect. The `jira` broker follows no other redirect. [PLANNED: #86]
 30. The adapter MUST treat broker output as untrusted. It MUST validate the shape of broker output before it maps the output to a snapshot or a result. [DONE: #63]
 31. Tests MUST cover each adapter kind, a version mismatch, and a record field outside the allowlist. Tests MUST cover an unknown top-level field, an unknown kind, and a missing broker. Tests MUST assert that a snapshot holds no configured source credential or destination credential in any field name or field value. [PLANNED: #63]
 31a. Tests MUST cover a redirect, a foreign origin, and plain HTTP to a non-loopback origin. Tests MUST assert that an unknown kind causes no request and no file read. Tests MUST assert that malformed broker output becomes an adapter error. Tests MUST assert that a source adapter fails on an oversize source with no partial snapshot. Tests MUST assert that a reader applies its own limits and names both versions. [PLANNED: #63]
@@ -185,5 +186,6 @@ A snapshot is a versioned JSON document that holds publishable records. A source
 | #65 | Add the `jira` source locator, the `jira` broker contract, and the `jira` source transport rules. |
 | #66 | Add the `jira` destination write, the `/share push` command, and the `jira` broker write contract. |
 | #82 | Raise the `jira` broker stop to 60 seconds and start a broker script through the Node executable. |
+| #86 | Permit the `jira` broker download redirect to the Atlassian media host. |
 
 The contract ships in #63. Adapter tickets #64 through #72 implement it and close these markers as `[DONE]`.

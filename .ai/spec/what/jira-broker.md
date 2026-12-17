@@ -19,15 +19,21 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 
 ### Transport
 
-9. The broker MUST talk to Jira Cloud REST directly over HTTPS. It MUST send the email address and the API token as Basic authentication credentials on every request. It MUST print a failure result for a certificate that does not verify. [DONE: #82]
+9. The broker MUST talk to Jira Cloud REST directly over HTTPS. It MUST send the email address and the API token as Basic authentication credentials on every request to the site origin. It MUST print a failure result for a certificate that does not verify. [PLANNED: #86]
 10. For a read, the broker MUST list the ticket attachments with `GET /rest/api/2/issue/<issue key>?fields=attachment`. [DONE: #82]
 11. For a read, the broker MUST download the attachment body from the `content` URI of that attachment. It MUST reject a `content` URI whose origin differs from the site origin. It MUST reject a `content` URI that does not use HTTPS. [DONE: #82]
 11a. The broker MUST print a failure result for an attachment body that is not a JSON object. [DONE: #82]
-12. The broker MUST reject a download whose media type is not the snapshot media type. It MUST compare the type and the subtype and MUST ignore media-type parameters. `snapshot-contract.md` rule 9a applies. [DONE: #82]
+11b. For a read, the broker MUST follow at most one redirect from the content request. It MUST send no credential to the redirect target. [PLANNED: #86]
+11c. The broker MUST accept a redirect target only when the target uses HTTPS and the target host equals the media host. [PLANNED: #86]
+11d. The broker MUST print a failure result for any of these cases: [PLANNED: #86]
+- The content response is a redirect with no `Location` header.
+- The redirect target breaks a condition in rule 11c.
+- The redirect target response is itself a redirect.
+12. The broker MUST reject an attachment whose `mimeType` metadata value is not the snapshot media type. It MUST compare the type and the subtype and MUST ignore media-type parameters. It MUST NOT check the media type of the download response. `snapshot-contract.md` rule 9a applies. [PLANNED: #86]
 13. The broker MUST stop a download when the attachment body exceeds 21 MiB. It MUST print a failure result. It MUST NOT print a result that holds partial content. [DONE: #82]
 14. For a write, the broker MUST upload the snapshot with `POST /rest/api/2/issue/<issue key>/attachments` as multipart form data. The file part MUST carry the attachment name and the snapshot media type. The form field name MUST be `file`. [DONE: #82]
 15. For a write, the broker MUST send the `X-Atlassian-Token: no-check` header on the upload request. [DONE: #82]
-16. For a write, the broker MUST delete every same-name attachment on that ticket before the upload. It MUST delete one attachment with `DELETE /rest/api/2/attachments/<attachment id>`. `snapshot-contract.md` rule 19n applies. [DONE: #82]
+16. For a write, the broker MUST delete every same-name attachment on that ticket before the upload. It MUST delete one attachment with `DELETE /rest/api/2/attachment/<attachment id>`. `snapshot-contract.md` rule 19n applies. [PLANNED: #86]
 17. The broker MUST treat a `404` response as a missing ticket or a missing attachment. It MUST treat a `401` response as an authentication failure. It MUST treat a `403` response as a permission failure. It MUST treat another error status as a transport failure. Each case MUST become a failure result that names the case in the `error` field. [DONE: #82]
 
 ### Configuration
@@ -38,6 +44,7 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 21. When `PI_SHARE_JIRA_BROKER_CONFIG` is set, the broker MUST read the config file from that entry instead. The entry MUST hold an absolute path. An entry that is not an absolute path MUST print a failure result that names the entry. [DONE: #82]
 22. When the config file is missing, is not JSON, or holds an invalid value, the broker MUST print a failure result that names the problem. A missing field counts as an invalid value. It MUST NOT prompt for a credential. `snapshot-contract.md` rule 29e applies. [DONE: #82]
 23. The extension MUST NOT read the broker config file. It MUST NOT read `PI_SHARE_JIRA_BROKER_CONFIG`. `snapshot-contract.md` rule 29b applies. [DONE: #82]
+23a. The broker MUST read the media host from `PI_SHARE_JIRA_MEDIA_HOST` when that entry is set. The entry MUST hold a host name. When the entry is not set, the media host MUST be `api.media.atlassian.com`. The extension MUST NOT read `PI_SHARE_JIRA_MEDIA_HOST`. [PLANNED: #86]
 
 ### Install
 
@@ -48,17 +55,32 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 ### Tests
 
 27. The broker test suite MUST run the broker against a local fake HTTPS endpoint. It MUST NOT reach a live Jira site. [DONE: #82]
-28. The fake endpoint MUST serve the Jira Cloud REST response shapes. It MUST serve the issue response for `fields=attachment`, the attachment `content` URI, the multipart upload request, and the delete request. It MUST reject an upload whose form field name is not `file`. [DONE: #82]
+28. The fake endpoint MUST serve the real Jira Cloud response shapes: [PLANNED: #86]
+- The issue response for `fields=attachment`.
+- The content response as one redirect with an HTTPS `Location` on the media host.
+- The attachment bytes from a fake media endpoint on the redirect target. The download response media type differs from the metadata media type.
+- The multipart upload request.
+- The singular delete request.
+The fake endpoint MUST reject an upload whose form field name is not `file`.
 29. Tests MUST cover a full read and a full write. They MUST cover a repeated write to one ticket. They MUST assert that the ticket holds exactly one attachment with that name. [DONE: #82]
 30. Tests MUST cover an authentication failure with status `401` and a permission failure with status `403`. [DONE: #82]
 30a. Tests MUST assert that a failure result names its case in the `error` field. [DONE: #82]
-31. Tests MUST cover a redirect response. They MUST assert that the broker follows no redirect. [DONE: #82]
+31. Tests MUST cover the content redirect. The test suite sets `PI_SHARE_JIRA_MEDIA_HOST` so the redirect target is the fake media endpoint. The tests MUST assert these: [PLANNED: #86]
+- The broker follows exactly one redirect.
+- The broker sends no credential to the redirect target.
+- The read returns the attachment bytes.
 31a. Tests MUST cover a certificate that does not verify. [DONE: #82]
+31b. Tests MUST cover a redirect that the broker rejects. The covered cases are: [PLANNED: #86]
+- A redirect response with no `Location` header.
+- A second redirect from the redirect target.
+- A redirect target on another host.
+- A redirect target that does not use HTTPS.
+- A redirect on the issue list response.
 32. Tests MUST cover a ticket with no candidate attachment and a ticket with several candidate attachments. [DONE: #82]
 33. Tests MUST cover a missing ticket, a missing attachment, and an upload failure. They MUST also cover a wrong upload form field name and a snapshot size that the site rejects. [DONE: #82]
 33a. Tests MUST cover another locator form for a read and for a write. They MUST also cover a write whose locator holds the issue key alone. [DONE: #82]
 33b. Tests MUST cover a wrong argument count. They MUST cover a write whose standard input is not a JSON object. [DONE: #82]
-34. Tests MUST cover a download whose media type is not the snapshot media type. [DONE: #82]
+34. Tests MUST cover an attachment whose `mimeType` metadata value is not the snapshot media type. [PLANNED: #86]
 34a. Tests MUST cover a `content` URI whose origin differs from the site origin. They MUST also cover a `content` URI that does not use HTTPS. [DONE: #82]
 34b. Tests MUST cover an attachment body that is not a JSON object. [DONE: #82]
 35. Tests MUST cover an attachment that exceeds 21 MiB. They MUST assert that the broker returns no partial content. [DONE: #82]
@@ -80,10 +102,11 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 - Config path override: `PI_SHARE_JIRA_BROKER_CONFIG`, an absolute path. The broker reads it. The extension does not.
 - Jira Cloud REST endpoints:
   - List attachments: `GET /rest/api/2/issue/<issue key>?fields=attachment`.
-  - Download: the `content` URI of the attachment.
+  - Download: the `content` URI of the attachment. The content response MAY redirect once. The redirect target uses HTTPS on the media host. The broker sends no credential to the redirect target.
   - Upload: `POST /rest/api/2/issue/<issue key>/attachments`, multipart form data with the `X-Atlassian-Token: no-check` header.
-  - Delete: `DELETE /rest/api/2/attachments/<attachment id>`.
-- Authentication: Basic authentication with the email address and the API token on every request.
+  - Delete: `DELETE /rest/api/2/attachment/<attachment id>`.
+- Authentication: Basic authentication with the email address and the API token on every request to the site origin.
+- Media host: `api.media.atlassian.com` by default. `PI_SHARE_JIRA_MEDIA_HOST` overrides it. The broker reads it. The extension does not.
 - Broker stop: `snapshot-contract.md` rule 29h sets the stop for the `jira` adapters to 60 seconds.
 - Attachment read cap: 21 MiB, the `snapshot-contract.md` rule 8 snapshot limit.
 
@@ -101,3 +124,4 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 | Ticket | Summary |
 |---|---|
 | #82 | Add the reference Jira broker CLI: the direct Jira Cloud REST transport, the config file, the install documentation, the test rules, and the release checklist. |
+| #86 | Match the real Jira Cloud download, delete, and media-type shapes: one pinned media redirect, the singular delete path, and the metadata media-type check. |

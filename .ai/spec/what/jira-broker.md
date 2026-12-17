@@ -79,6 +79,7 @@ The fake endpoint MUST reject an upload whose form field name is not `file`.
 - A redirect target that does not use HTTPS.
 - A redirect target response with a status other than `200`.
 - A redirect on the issue list response.
+31c. Tests MUST cover a content response with status `200` and no redirect. The test MUST assert that the read succeeds. [PLANNED: #86]
 32. Tests MUST cover a ticket with no candidate attachment and a ticket with several candidate attachments. [DONE: #82]
 33. Tests MUST cover a missing ticket, a missing attachment, and an upload failure. They MUST also cover a wrong upload form field name and a snapshot size that the site rejects. [DONE: #82]
 33a. Tests MUST cover another locator form for a read and for a write. They MUST also cover a write whose locator holds the issue key alone. [DONE: #82]

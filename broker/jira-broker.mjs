@@ -23,6 +23,9 @@ import { randomBytes } from 'node:crypto';
 const SNAPSHOT_MEDIA_TYPE = 'application/vnd.pi-share.snapshot.v1+json';
 // Rule 13: stop a download when the attachment body exceeds 21 MiB.
 const MAX_ATTACHMENT_BYTES = 21 * 1024 * 1024;
+// Rule 23a: the media host of the redirect target. The entry
+// `PI_SHARE_JIRA_MEDIA_HOST` overrides it. The extension does not read it.
+const DEFAULT_MEDIA_HOST = 'api.media.atlassian.com';
 // Rule 4h of `snapshot-contract.md`: the issue key and the bare attachment name.
 const ISSUE_KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/;
 
@@ -85,21 +88,38 @@ function loadConfig() {
     fail(`the config field "site" must hold no user info, query string, or fragment: ${path}`);
   }
   if (site.pathname !== '/') fail(`the config field "site" must hold no path: ${path}`);
-  return { site, siteOrigin: site.origin, email: value.email, token: value.token };
+  return { site, siteOrigin: site.origin, siteHost: site.host, email: value.email, token: value.token };
 }
 
-// Rule 9: one request to the site origin with the email address and the API
-// token as Basic authentication credentials. The default trust store verifies
-// the certificate, so a certificate that does not verify rejects the request.
-// `node:https` follows no redirect, so a 3xx response arrives as a status.
-function siteRequest(config, { method, path, headers = {}, body, maxBytes }) {
+// Rule 23a: the media host. An unset entry keeps the default. A set entry must
+// hold exactly a host: a host name or address with an optional port, and no
+// scheme, path, query string, or fragment. An entry that is empty, is not a
+// host, or equals the host of `site` is a failure result that names the entry.
+function loadMediaHost(config) {
+  const entry = process.env.PI_SHARE_JIRA_MEDIA_HOST;
+  if (entry === undefined) return DEFAULT_MEDIA_HOST;
+  let host;
+  try { host = new URL(`https://${entry}`).host; }
+  catch { fail(`PI_SHARE_JIRA_MEDIA_HOST must hold a host name; it holds "${entry}"`); }
+  if (host !== entry.toLowerCase()) {
+    fail(`PI_SHARE_JIRA_MEDIA_HOST must hold a host name; it holds "${entry}"`);
+  }
+  if (host === config.siteHost) {
+    fail(`PI_SHARE_JIRA_MEDIA_HOST must not equal the host of site; it holds "${entry}"`);
+  }
+  return host;
+}
+
+// One HTTPS request that returns status, headers, and body. The default trust
+// store verifies the certificate (rule 9). `node:https` follows no redirect, so
+// a 3xx response arrives as a status. `maxBytes` stops the download above the
+// rule 13 cap and returns no partial body.
+function performRequest(url, { method, headers = {}, body, maxBytes }) {
   return new Promise((resolve, reject) => {
-    const url = new URL(path, config.site);
-    const authorization = 'Basic ' + Buffer.from(`${config.email}:${config.token}`, 'utf8').toString('base64');
     let settled = false;
     const ok = value => { if (!settled) { settled = true; resolve(value); } };
     const bad = error => { if (!settled) { settled = true; reject(error); } };
-    const outgoing = request(url, { method, headers: { Authorization: authorization, ...headers } }, response => {
+    const outgoing = request(url, { method, headers }, response => {
       const chunks = []; let bytes = 0; let overSize = false;
       response.on('data', chunk => {
         bytes += chunk.length;
@@ -120,14 +140,30 @@ function siteRequest(config, { method, path, headers = {}, body, maxBytes }) {
   });
 }
 
-// Rule 17: each status becomes a failure result that names its case. A 404 is
-// a missing ticket or a missing attachment. A 401 is an authentication failure.
-// A 403 is a permission failure. A redirect is never followed.
+// Rule 9: one request to the site origin with the email address and the API
+// token as Basic authentication credentials. The credential goes to no other
+// origin.
+function siteRequest(config, { method, path, headers = {}, body, maxBytes }) {
+  const url = new URL(path, config.site);
+  const authorization = 'Basic ' + Buffer.from(`${config.email}:${config.token}`, 'utf8').toString('base64');
+  return performRequest(url, { method, headers: { Authorization: authorization, ...headers }, body, maxBytes });
+}
+
+// Rules 11b and 11c: one credential-free GET to the redirect target.
+function mediaRequest(url, maxBytes) {
+  return performRequest(url, { method: 'GET', maxBytes });
+}
+
+// Rule 17: each status becomes a failure result that names its case. These
+// cases apply to a response from the site origin. A 404 is a missing ticket or
+// a missing attachment. A 401 is an authentication failure. A 403 is a
+// permission failure. Another error status, also a redirect this broker does
+// not follow (`snapshot-contract.md` rule 29k), is a transport failure.
 function statusError(status, missing) {
   if (status === 404) return `the ${missing} is missing`;
   if (status === 401) return `authentication failed: the site returned status 401`;
   if (status === 403) return `permission failed: the site returned status 403`;
-  if (status >= 300 && status < 400) return `the site returned a redirect (status ${status}); the broker follows no redirect`;
+  if (status >= 300 && status < 400) return `transport failure: the site returned a redirect (status ${status}); the broker follows no redirect`;
   return `transport failure: the site returned status ${status}`;
 }
 
@@ -145,7 +181,7 @@ async function listAttachments(config, issueKey) {
 
 // Rules 2, 10 to 13, and 18u and 18v: resolve the attachment, download its
 // body from the `content` URI, and print one read result.
-async function readFlow(locator, config) {
+async function readFlow(locator, config, mediaHost) {
   const { issueKey, attachmentName } = parseLocator(locator, { requireName: false });
   const attachments = await listAttachments(config, issueKey);
 
@@ -175,14 +211,50 @@ async function readFlow(locator, config) {
     fail(`the attachment content URI origin "${contentUri.origin}" differs from the site origin "${config.siteOrigin}"`);
   }
 
-  const download = await siteRequest(config, { method: 'GET', path: `${contentUri.pathname}${contentUri.search}`, maxBytes: MAX_ATTACHMENT_BYTES });
-  if (download.overSize) fail(`the attachment body is larger than ${MAX_ATTACHMENT_BYTES} bytes`);
-  if (download.status === 404) fail('the attachment is missing');
-  if (download.status !== 200) fail(statusError(download.status, 'attachment'));
-  // Rule 12: reject a download whose media type is not the snapshot media type.
-  const mediaType = mediaTypeOf(download.headers['content-type']);
-  if (mediaType !== SNAPSHOT_MEDIA_TYPE) {
-    fail(`the attachment media type is ${mediaType || 'missing'}; the broker accepts ${SNAPSHOT_MEDIA_TYPE}`);
+  // Rule 12: reject an attachment whose `mimeType` metadata value is not the
+  // snapshot media type. The media type of the download response is not
+  // checked. `snapshot-contract.md` rule 9a applies: compare the type and the
+  // subtype and ignore media-type parameters.
+  const metadataType = mediaTypeOf(chosen.mimeType);
+  if (metadataType !== SNAPSHOT_MEDIA_TYPE) {
+    fail(`the attachment media type is ${metadataType || 'missing'}; the broker accepts ${SNAPSHOT_MEDIA_TYPE}`);
+  }
+
+  const first = await siteRequest(config, { method: 'GET', path: `${contentUri.pathname}${contentUri.search}`, maxBytes: MAX_ATTACHMENT_BYTES });
+  if (first.overSize) fail(`the attachment body is larger than ${MAX_ATTACHMENT_BYTES} bytes`);
+  let download = first;
+  if (first.status >= 300 && first.status < 400) {
+    // Rules 11b to 11d: the content response redirects once. A redirect with
+    // no `Location` header is a transport failure.
+    if (first.headers.location === undefined) {
+      fail('transport failure: the content response is a redirect with no Location header');
+    }
+    let target;
+    try { target = new URL(first.headers.location, config.site); }
+    catch { fail('transport failure: the redirect target is not a valid URL'); }
+    // Rule 11c: the target must use HTTPS and its host must equal the media
+    // host. A violation is a transport failure and starts no request.
+    if (target.protocol !== 'https:') {
+      fail(`transport failure: the redirect target must use the https scheme; it uses "${target.protocol.replace(/:$/, '')}"`);
+    }
+    if (target.host !== mediaHost) {
+      fail(`transport failure: the redirect target host "${target.host}" differs from the media host "${mediaHost}"`);
+    }
+    // Rules 11b and 13: one credential-free request to the target.
+    const second = await mediaRequest(target, MAX_ATTACHMENT_BYTES);
+    if (second.overSize) fail(`the attachment body is larger than ${MAX_ATTACHMENT_BYTES} bytes`);
+    // Rule 11d: a second redirect from the target is a transport failure.
+    if (second.status >= 300 && second.status < 400) {
+      fail(`transport failure: the redirect target returned a second redirect (status ${second.status})`);
+    }
+    // Rule 17a: a target response with a status other than 200 is a transport
+    // failure.
+    if (second.status !== 200) fail(`transport failure: the redirect target returned status ${second.status}`);
+    download = second;
+  } else {
+    // Rule 17: the status cases apply to the site-origin response.
+    if (first.status === 404) fail('the attachment is missing');
+    if (first.status !== 200) fail(statusError(first.status, 'attachment'));
   }
   // Rules 11a and 18v: `content` is the attachment body as one JSON object.
   let content;
@@ -204,10 +276,11 @@ async function writeFlow(locator, stdin, config) {
   catch { fail('the standard input is not JSON'); }
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) fail('the standard input is not a JSON object');
 
-  // Rule 16: delete every same-name attachment before the upload.
+  // Rule 16: delete every same-name attachment before the upload, with the
+  // singular delete path.
   const attachments = await listAttachments(config, issueKey);
   for (const existing of attachments.filter(attachment => attachment?.filename === attachmentName)) {
-    const deleted = await siteRequest(config, { method: 'DELETE', path: `/rest/api/2/attachments/${encodeURIComponent(String(existing.id))}` });
+    const deleted = await siteRequest(config, { method: 'DELETE', path: `/rest/api/2/attachment/${encodeURIComponent(String(existing.id))}` });
     if (deleted.status === 404) fail('the attachment is missing');
     if (deleted.status !== 200 && deleted.status !== 204) fail(statusError(deleted.status, 'attachment'));
   }
@@ -251,7 +324,8 @@ async function main() {
   // empty names a write.
   const stdin = readFileSync(0, 'utf8');
   const config = loadConfig();
-  if (stdin === '') return readFlow(locator, config);
+  const mediaHost = loadMediaHost(config);
+  if (stdin === '') return readFlow(locator, config, mediaHost);
   return writeFlow(locator, stdin, config);
 }
 

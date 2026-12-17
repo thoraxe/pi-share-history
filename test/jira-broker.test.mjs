@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 // Rules 27 and 28: the broker test suite runs the broker against a local fake
 // HTTPS endpoint that serves the Jira Cloud REST response shapes. No test
-// reaches a live Jira site. The fake records every request, so a test can
-// assert the request path, the credential, and that a redirect is not
-// followed.
+// reaches a live Jira site. The fake holds two servers: the site endpoint and
+// a media endpoint on the redirect target. Both record every request, so a
+// test asserts the request path, the credential, and the followed redirect.
 const BROKER = join(dirname(fileURLToPath(import.meta.url)), '..', 'broker', 'jira-broker.mjs');
 const tls = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tls');
 // Rules 38b and 38c of `share-lifecycle.md` apply the same way here: the
@@ -54,7 +54,19 @@ async function fakeJira(setup = {}) {
     auth: setup.auth ?? 'valid',
     redirect: setup.redirect ?? false,
     uploadStatus: setup.uploadStatus,
+    // Rule 28: the content response is one redirect. `none` serves the body
+    // directly (rule 31c), `no-location` omits the Location header, `http`
+    // uses the http scheme, and `other-host` points at another origin.
+    contentRedirect: setup.contentRedirect ?? 'redirect',
+    contentOtherOrigin: setup.contentOtherOrigin,
   };
+  // The media endpoint state. `second-redirect` answers the target with
+  // another redirect and `status` answers with status 404 (rule 31b).
+  const mediaState = {
+    requests: [],
+    mode: setup.mediaMode ?? 'bytes',
+  };
+  let mediaOrigin = '';
   for (const [key, attachments] of Object.entries(setup.tickets ?? {})) {
     state.tickets.set(key, attachments.map(attachment => ({
       id: String(state.nextId++),
@@ -62,6 +74,37 @@ async function fakeJira(setup = {}) {
       ...attachment,
     })));
   }
+  // Rule 28: the fake media endpoint on the redirect target. The media type of
+  // the download response differs from the metadata media type, so a test
+  // proves that the broker checks only the metadata value (rule 12).
+  const mediaServer = createServer(serverOptions, (req, res) => {
+    req.on('error', () => {});
+    res.on('error', () => {});
+    const url = new URL(req.url, 'https://127.0.0.1');
+    mediaState.requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, headers: req.headers });
+    if (mediaState.mode === 'second-redirect') {
+      res.writeHead(303, { Location: `${mediaOrigin}/file/next/binary` });
+      res.end();
+      return;
+    }
+    if (mediaState.mode === 'status') {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    const file = /^\/file\/([^/]+)\/binary$/.exec(url.pathname);
+    const found = file ? [...state.tickets.values()].flat().find(attachment => attachment.id === file[1]) : undefined;
+    if (!found) { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{}'); return; }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (found.oversize) {
+      // Larger than the 21 MiB cap of rule 13, sent in chunks.
+      const chunk = Buffer.alloc(1024 * 1024, 32);
+      for (let at = 0; at < 22; at++) res.write(chunk);
+      res.end();
+      return;
+    }
+    res.end(found.body);
+  });
   const server = createServer(setup.untrusted ? untrustedOptions : serverOptions, async (req, res) => {
     req.on('error', () => {});
     res.on('error', () => {});
@@ -81,7 +124,7 @@ async function fakeJira(setup = {}) {
     const issue = /^\/rest\/api\/2\/issue\/([^/?]+)$/.exec(url.pathname);
     const upload = /^\/rest\/api\/2\/issue\/([^/]+)\/attachments$/.exec(url.pathname);
     const content = /^\/rest\/api\/2\/attachment\/content\/([^/]+)$/.exec(url.pathname);
-    const remove = /^\/rest\/api\/2\/attachments\/([^/]+)$/.exec(url.pathname);
+    const remove = /^\/rest\/api\/2\/attachment\/([^/]+)$/.exec(url.pathname);
 
     // Rule 10: the issue response for `fields=attachment`.
     if (req.method === 'GET' && issue && url.searchParams.get('fields') === 'attachment') {
@@ -109,19 +152,30 @@ async function fakeJira(setup = {}) {
       }));
       return;
     }
-    // Rule 11: the attachment `content` URI download.
+    // Rules 11b to 11d and 28: the attachment `content` URI download as one
+    // redirect with an HTTPS Location on the media host.
     if (req.method === 'GET' && content) {
       const found = [...state.tickets.values()].flat().find(attachment => attachment.id === content[1]);
       if (!found) { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{}'); return; }
-      res.writeHead(200, { 'content-type': found.mimeType });
-      if (found.oversize) {
-        // Larger than the 21 MiB cap of rule 13, sent in chunks.
-        const chunk = Buffer.alloc(1024 * 1024, 32);
-        for (let at = 0; at < 22; at++) res.write(chunk);
+      // Rule 31c: a content response with status 200 and no redirect.
+      if (state.contentRedirect === 'none') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(found.body);
+        return;
+      }
+      // Rule 11d: a redirect with no Location header.
+      if (state.contentRedirect === 'no-location') {
+        res.writeHead(303);
         res.end();
         return;
       }
-      res.end(found.body);
+      // Rule 31b: a redirect target that does not use HTTPS, or a target on
+      // another host.
+      const target = state.contentRedirect === 'http'
+        ? `http:${mediaOrigin.slice('https:'.length)}`
+        : state.contentRedirect === 'other-host' ? state.contentOtherOrigin : mediaOrigin;
+      res.writeHead(303, { Location: `${target}/file/${content[1]}/binary?signed=expiry%3D1` });
+      res.end();
       return;
     }
     // Rule 14: the multipart upload request. The fake parses the form and
@@ -151,7 +205,7 @@ async function fakeJira(setup = {}) {
       res.end(JSON.stringify([{ id: stored.id, filename: stored.filename }]));
       return;
     }
-    // Rule 16: the delete request.
+    // Rule 16: the singular delete request.
     if (req.method === 'DELETE' && remove) {
       let found;
       for (const [key, ticket] of state.tickets.entries()) {
@@ -167,11 +221,17 @@ async function fakeJira(setup = {}) {
     res.end('{}');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await new Promise(resolve => mediaServer.listen(0, '127.0.0.1', resolve));
+  mediaOrigin = `https://127.0.0.1:${mediaServer.address().port}`;
   return {
     origin: `https://127.0.0.1:${server.address().port}`,
+    // Rule 31: the test suite sets `PI_SHARE_JIRA_MEDIA_HOST` to this entry,
+    // so the redirect target is the fake media endpoint.
+    mediaHost: `127.0.0.1:${mediaServer.address().port}`,
     state,
+    mediaState,
     attachmentNames: key => (state.tickets.get(key) ?? []).map(attachment => attachment.filename),
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => Promise.all([server, mediaServer].map(one => new Promise(resolve => one.close(resolve)))),
   };
 }
 
@@ -200,15 +260,18 @@ function writeConfig(t, site, overrides = {}, raw) {
 
 // Runs the broker as the adapters do: the locator as the one argument, the
 // snapshot on standard input for a write (rule 4), and exit status zero for
-// every result (rule 6). The child env carries only the config entry and the
-// test CA, so no other test state can leak in.
-function runBroker(args, { stdin = '', configPath, home } = {}) {
+// every result (rule 6). The child env carries only the config entry, the
+// media host entry, and the test CA, so no other test state can leak in.
+// `mediaHost` sets `PI_SHARE_JIRA_MEDIA_HOST` (rule 31).
+function runBroker(args, { stdin = '', configPath, home, mediaHost } = {}) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     delete env.NODE_OPTIONS;
     for (const name of Object.keys(env)) if (name.startsWith('PI_SHARE_FAKE_BROKER')) delete env[name];
     delete env.PI_SHARE_JIRA_BROKER_CONFIG;
+    delete env.PI_SHARE_JIRA_MEDIA_HOST;
     if (configPath !== undefined) env.PI_SHARE_JIRA_BROKER_CONFIG = configPath;
+    if (mediaHost !== undefined) env.PI_SHARE_JIRA_MEDIA_HOST = mediaHost;
     env.NODE_EXTRA_CA_CERTS = CA;
     if (home !== undefined) { env.HOME = home; env.USERPROFILE = home; }
     const child = spawn(process.execPath, [BROKER, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -237,11 +300,11 @@ const holdsNoCredential = run => {
   assert.equal(run.stderr, '');
 };
 
-test('the broker reads one attachment, lists it first, and prints one read result (2, 4, 4a, 6, 9, 10, 18v)', async (t) => {
+test('the broker follows one content redirect without a credential and reads the attachment bytes (2, 4, 4a, 6, 9, 10, 11b, 11c, 18v, 28, 31)', async (t) => {
   const site = await fakeJira({ tickets: { 'PROJ-1': [{ filename: 'sess-1.snapshot.v1.json', body: JSON.stringify(snapshotBody()) }] } });
   const config = writeConfig(t, site.origin);
   try {
-    const run = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config });
+    const run = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config, mediaHost: site.mediaHost });
     // Rule 6: one result, exit status zero also on this success path.
     assert.equal(run.status, 0);
     assert.deepEqual(Object.keys(run.result).sort(), ['attachmentName', 'content', 'issueKey', 'ok', 'retrievedAt']);
@@ -252,8 +315,7 @@ test('the broker reads one attachment, lists it first, and prints one read resul
     assert.deepEqual(run.result.content, snapshotBody());
     holdsNoCredential(run);
     // Rule 10: the issue list request. Rule 9: Basic credentials on every
-    // request, only to the site origin.
-    assert.equal(run.result !== undefined, true);
+    // request to the site origin, and only there.
     assert.equal(site.state.requests.length, 2);
     const [listed, downloaded] = site.state.requests;
     assert.equal(listed.method, 'GET');
@@ -263,6 +325,14 @@ test('the broker reads one attachment, lists it first, and prints one read resul
     assert.match(downloaded.url, /^\/rest\/api\/2\/attachment\/content\/\d+$/);
     assert.equal(downloaded.authorization, AUTHORIZATION);
     assert.equal(downloaded.headers.accept, undefined);
+    // Rules 11b and 31: the broker follows exactly one redirect and sends no
+    // credential to the redirect target. The read returns the attachment
+    // bytes from the media endpoint.
+    assert.equal(site.mediaState.requests.length, 1);
+    const [media] = site.mediaState.requests;
+    assert.equal(media.method, 'GET');
+    assert.match(media.url, /^\/file\/\d+\/binary\?signed=/);
+    assert.equal(media.authorization, undefined);
   } finally { await site.close(); }
 });
 
@@ -280,7 +350,7 @@ test('the broker resolves the unique candidate and rejects zero and several cand
   } });
   const config = writeConfig(t, site.origin);
   try {
-    const unique = await runBroker(['PROJ-1'], { configPath: config });
+    const unique = await runBroker(['PROJ-1'], { configPath: config, mediaHost: site.mediaHost });
     assert.equal(unique.status, 0);
     assert.equal(unique.result.ok, true);
     assert.equal(unique.result.attachmentName, 'unique.snapshot.v1.json');
@@ -339,17 +409,95 @@ test('the broker prints a failure result that names its case for 401, 403, 404, 
   }
 });
 
-test('the broker follows no redirect (17, 24, 31)', async (t) => {
+test('the broker fails a redirect on the issue list response (17, 24, 29k, 31b)', async (t) => {
   const site = await fakeJira({ redirect: true });
   const config = writeConfig(t, site.origin);
   try {
     const run = await runBroker(['PROJ-1'], { configPath: config });
     assert.equal(run.status, 0);
     assert.equal(run.result.ok, false);
-    assert.match(run.result.error, /the site returned a redirect \(status 302\); the broker follows no redirect/);
+    assert.match(run.result.error, /transport failure: the site returned a redirect \(status 302\); the broker follows no redirect/);
     holdsNoCredential(run);
-    // Exactly one request: the redirect was not followed.
+    // Exactly one request: the redirect was not followed, and no request
+    // reached the media endpoint.
     assert.equal(site.state.requests.length, 1);
+    assert.equal(site.mediaState.requests.length, 0);
+  } finally { await site.close(); }
+});
+
+test('the broker fails each broken content redirect flow (11b, 11c, 11d, 17a, 31b)', async (t) => {
+  const tickets = { 'PROJ-1': [{ filename: 'sess-1.snapshot.v1.json', body: JSON.stringify(snapshotBody()) }] };
+  const noLocation = await fakeJira({ tickets, contentRedirect: 'no-location' });
+  const twice = await fakeJira({ tickets, mediaMode: 'second-redirect' });
+  const foreign = await decoy();
+  const otherHost = await fakeJira({ tickets, contentRedirect: 'other-host', contentOtherOrigin: foreign.origin });
+  const plain = await fakeJira({ tickets, contentRedirect: 'http' });
+  const failing = await fakeJira({ tickets, mediaMode: 'status' });
+  const endpoints = [noLocation, twice, otherHost, plain, failing];
+  try {
+    // Rule 11d: a redirect with no Location header.
+    const missingHeader = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: writeConfig(t, noLocation.origin), mediaHost: noLocation.mediaHost });
+    assert.equal(missingHeader.status, 0);
+    assert.equal(missingHeader.result.ok, false);
+    assert.match(missingHeader.result.error, /transport failure: the content response is a redirect with no Location header/);
+    holdsNoCredential(missingHeader);
+    assert.equal(noLocation.mediaState.requests.length, 0);
+
+    // Rule 11d: a second redirect from the redirect target.
+    const second = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: writeConfig(t, twice.origin), mediaHost: twice.mediaHost });
+    assert.equal(second.status, 0);
+    assert.equal(second.result.ok, false);
+    assert.match(second.result.error, /transport failure: the redirect target returned a second redirect \(status 303\)/);
+    holdsNoCredential(second);
+    assert.equal(twice.mediaState.requests.length, 1);
+    assert.equal(twice.mediaState.requests[0].authorization, undefined);
+
+    // Rule 11c: a redirect target on another host. No request reaches it.
+    const elsewhere = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: writeConfig(t, otherHost.origin), mediaHost: otherHost.mediaHost });
+    assert.equal(elsewhere.status, 0);
+    assert.equal(elsewhere.result.ok, false);
+    assert.match(elsewhere.result.error, /transport failure: the redirect target host ".+" differs from the media host ".+"/);
+    holdsNoCredential(elsewhere);
+    assert.equal(foreign.seen.length, 0);
+    assert.equal(otherHost.mediaState.requests.length, 0);
+
+    // Rule 11c: a redirect target that does not use HTTPS.
+    const httpTarget = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: writeConfig(t, plain.origin), mediaHost: plain.mediaHost });
+    assert.equal(httpTarget.status, 0);
+    assert.equal(httpTarget.result.ok, false);
+    assert.match(httpTarget.result.error, /transport failure: the redirect target must use the https scheme/);
+    holdsNoCredential(httpTarget);
+    assert.equal(plain.mediaState.requests.length, 0);
+
+    // Rule 17a: a redirect target response with a status other than 200.
+    const status = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: writeConfig(t, failing.origin), mediaHost: failing.mediaHost });
+    assert.equal(status.status, 0);
+    assert.equal(status.result.ok, false);
+    assert.match(status.result.error, /transport failure: the redirect target returned status 404/);
+    holdsNoCredential(status);
+    assert.equal(failing.mediaState.requests.length, 1);
+  } finally {
+    await foreign.close();
+    for (const endpoint of endpoints) await endpoint.close();
+  }
+});
+
+test('the broker reads a content response with status 200 and no redirect (31c)', async (t) => {
+  const site = await fakeJira({
+    tickets: { 'PROJ-1': [{ filename: 'sess-1.snapshot.v1.json', body: JSON.stringify(snapshotBody()) }] },
+    contentRedirect: 'none',
+  });
+  const config = writeConfig(t, site.origin);
+  try {
+    // No media host entry is set, so the default applies. The content
+    // response redirects nowhere, so the read succeeds without a target.
+    const run = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config });
+    assert.equal(run.status, 0);
+    assert.equal(run.result.ok, true);
+    assert.deepEqual(run.result.content, snapshotBody());
+    holdsNoCredential(run);
+    assert.equal(site.state.requests.length, 2);
+    assert.equal(site.mediaState.requests.length, 0);
   } finally { await site.close(); }
 });
 
@@ -365,6 +513,40 @@ test('the broker rejects a certificate that does not verify (9, 31a)', async (t)
     assert.match(run.result.error, /certificate|self[- ]signed|unable to verify/i);
     holdsNoCredential(run);
     assert.equal(site.state.requests.length, 0);
+  } finally { await site.close(); }
+});
+
+test('the broker validates the media host entry and reports each problem (23a, 36a)', async (t) => {
+  const site = await fakeJira({ tickets: { 'PROJ-1': [{ filename: 'sess-1.snapshot.v1.json', body: JSON.stringify(snapshotBody()) }] } });
+  const config = writeConfig(t, site.origin);
+  try {
+    // Rule 23a: an entry that is empty is a failure result that names the entry.
+    const empty = await runBroker(['PROJ-1'], { configPath: config, mediaHost: '' });
+    assert.equal(empty.status, 0);
+    assert.equal(empty.result.ok, false);
+    assert.match(empty.result.error, /PI_SHARE_JIRA_MEDIA_HOST must hold a host name; it holds ""/);
+    holdsNoCredential(empty);
+
+    // Rule 23a: an entry that is not a host name. Each failure names the entry.
+    for (const entry of ['https://api.media.atlassian.com', 'api.media.atlassian.com/path', 'not a host']) {
+      const run = await runBroker(['PROJ-1'], { configPath: config, mediaHost: entry });
+      assert.equal(run.status, 0, entry);
+      assert.equal(run.result.ok, false, entry);
+      assert.match(run.result.error, /PI_SHARE_JIRA_MEDIA_HOST must hold a host name; it holds "/, entry);
+      assert.equal(run.result.error.includes(entry), true, entry);
+      holdsNoCredential(run);
+    }
+
+    // Rule 23a: an entry that equals the host of `site`.
+    const same = await runBroker(['PROJ-1'], { configPath: config, mediaHost: new URL(site.origin).host });
+    assert.equal(same.status, 0);
+    assert.equal(same.result.ok, false);
+    assert.match(same.result.error, /PI_SHARE_JIRA_MEDIA_HOST must not equal the host of site; it holds "127\.0\.0\.1:\d+"/);
+    holdsNoCredential(same);
+
+    // A media host failure starts no request.
+    assert.equal(site.state.requests.length, 0);
+    assert.equal(site.mediaState.requests.length, 0);
   } finally { await site.close(); }
 });
 
@@ -410,11 +592,14 @@ test('the broker rejects a wrong media type and ignores media-type parameters (1
     assert.match(wrong.result.error, /the attachment media type is application\/json; the broker accepts application\/vnd\.pi-share\.snapshot\.v1\+json/);
     holdsNoCredential(wrong);
     // Rule 12 with rule 9a: the type and subtype match, so the parameter is
-    // ignored and the read succeeds.
-    const withParameters = await runBroker(['PROJ-2/sess-1.snapshot.v1.json'], { configPath: config });
+    // ignored and the read succeeds. The media type of the download response
+    // differs from the metadata media type, so the read also proves that the
+    // broker does not check the download response media type.
+    const withParameters = await runBroker(['PROJ-2/sess-1.snapshot.v1.json'], { configPath: config, mediaHost: site.mediaHost });
     assert.equal(withParameters.status, 0);
     assert.equal(withParameters.result.ok, true);
     holdsNoCredential(withParameters);
+    assert.equal(site.mediaState.requests.length, 1);
   } finally { await site.close(); }
 });
 
@@ -422,7 +607,7 @@ test('the broker stops an oversized download with no partial content (13, 35)', 
   const site = await fakeJira({ tickets: { 'PROJ-1': [{ filename: 'sess-1.snapshot.v1.json', body: '', oversize: true }] } });
   const config = writeConfig(t, site.origin);
   try {
-    const run = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config });
+    const run = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config, mediaHost: site.mediaHost });
     assert.equal(run.status, 0);
     assert.equal(run.result.ok, false);
     assert.match(run.result.error, /the attachment body is larger than 22020096 bytes/);
@@ -439,13 +624,13 @@ test('the broker rejects an attachment body that is not JSON or not a JSON objec
   } });
   const config = writeConfig(t, site.origin);
   try {
-    const notJson = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config });
+    const notJson = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config, mediaHost: site.mediaHost });
     assert.equal(notJson.status, 0);
     assert.equal(notJson.result.ok, false);
     assert.match(notJson.result.error, /the attachment body is not JSON/);
     holdsNoCredential(notJson);
 
-    const array = await runBroker(['PROJ-2/sess-1.snapshot.v1.json'], { configPath: config });
+    const array = await runBroker(['PROJ-2/sess-1.snapshot.v1.json'], { configPath: config, mediaHost: site.mediaHost });
     assert.equal(array.status, 0);
     assert.equal(array.result.ok, false);
     assert.match(array.result.error, /the attachment body is not a JSON object/);
@@ -478,10 +663,13 @@ test('the broker writes one attachment with the file field and leaves exactly on
     assert.equal(upload.xAtlassianToken, 'no-check');
     assert.match(upload.contentType, /^multipart\/form-data; boundary=/);
     assert.equal(JSON.parse(upload.body).records[0].text, 'hello');
-    // Rule 16: the same-name attachment was deleted before the upload. The
-    // other attachment stays. Rule 19n: the ticket holds exactly one
-    // attachment with that name.
+    // Rule 16: the same-name attachment was deleted before the upload with
+    // the singular delete request. The other attachment stays. Rule 19n: the
+    // ticket holds exactly one attachment with that name.
     assert.deepEqual(site.state.deleted, [{ issueKey: 'PROJ-1', id: '2' }]);
+    const deletes = site.state.requests.filter(request => request.method === 'DELETE');
+    assert.equal(deletes.length, 1);
+    assert.match(deletes[0].url, /^\/rest\/api\/2\/attachment\/\d+$/);
     const names = site.attachmentNames('PROJ-1');
     assert.equal(names.filter(name => name === 'sess-1.snapshot.v1.json').length, 1);
     assert.deepEqual([...names].sort(), ['notes.txt', 'sess-1.snapshot.v1.json']);
@@ -603,7 +791,7 @@ test('the broker reads its config file and reports every config problem (18, 19,
     t.after(() => rmSync(home, { recursive: true, force: true }));
     mkdirSync(join(home, '.pi-share-history'), { recursive: true });
     writeFileSync(join(home, '.pi-share-history', 'jira-broker.json'), JSON.stringify({ site: site.origin, email: EMAIL, token: TOKEN }));
-    const defaultRun = await runBroker(['PROJ-1'], { home });
+    const defaultRun = await runBroker(['PROJ-1'], { home, mediaHost: site.mediaHost });
     assert.equal(defaultRun.status, 0);
     assert.equal(defaultRun.result.ok, true);
     holdsNoCredential(defaultRun);

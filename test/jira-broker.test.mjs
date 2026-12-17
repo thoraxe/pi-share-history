@@ -550,6 +550,24 @@ test('the broker validates the media host entry and reports each problem (23a, 3
   } finally { await site.close(); }
 });
 
+test('the broker pins the default media host when the entry is not set (11c, 11d, 23a)', async (t) => {
+  const site = await fakeJira({ tickets: { 'PROJ-1': [{ filename: 'sess-1.snapshot.v1.json', body: JSON.stringify(snapshotBody()) }] } });
+  const config = writeConfig(t, site.origin);
+  try {
+    // No media host entry is set, so the default media host applies. The
+    // fake content redirect points at the fake media endpoint, so the target
+    // host differs from the default. The read fails before any request, so
+    // the test stays hermetic and pins the default host.
+    const run = await runBroker(['PROJ-1/sess-1.snapshot.v1.json'], { configPath: config });
+    assert.equal(run.status, 0);
+    assert.equal(run.result.ok, false);
+    assert.match(run.result.error, /transport failure: the redirect target host "127\.0\.0\.1:\d+" differs from the media host "api\.media\.atlassian\.com"/);
+    holdsNoCredential(run);
+    assert.equal(site.state.requests.length, 2);
+    assert.equal(site.mediaState.requests.length, 0);
+  } finally { await site.close(); }
+});
+
 test('the broker rejects a foreign-origin and a non-HTTPS content URI before any download (11, 34a, 37)', async (t) => {
   const foreign = await decoy();
   // The non-HTTPS content URI names the decoy host under the http scheme, so

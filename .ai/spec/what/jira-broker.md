@@ -29,12 +29,13 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 - The content response is a redirect with no `Location` header.
 - The redirect target breaks a condition in rule 11c.
 - The redirect target response is itself a redirect.
-12. The broker MUST reject an attachment whose `mimeType` metadata value is not the snapshot media type. It MUST compare the type and the subtype and MUST ignore media-type parameters. It MUST NOT check the media type of the download response. `snapshot-contract.md` rule 9a applies. [PLANNED: #86]
+12. The broker MUST reject an attachment whose `mimeType` metadata value is not the snapshot media type. It MUST compare the type and the subtype and MUST ignore media-type parameters. It MUST NOT check the media type of the download response. For the comparison, `snapshot-contract.md` rule 9a applies. [PLANNED: #86]
 13. The broker MUST stop a download when the attachment body exceeds 21 MiB. It MUST print a failure result. It MUST NOT print a result that holds partial content. [DONE: #82]
 14. For a write, the broker MUST upload the snapshot with `POST /rest/api/2/issue/<issue key>/attachments` as multipart form data. The file part MUST carry the attachment name and the snapshot media type. The form field name MUST be `file`. [DONE: #82]
 15. For a write, the broker MUST send the `X-Atlassian-Token: no-check` header on the upload request. [DONE: #82]
 16. For a write, the broker MUST delete every same-name attachment on that ticket before the upload. It MUST delete one attachment with `DELETE /rest/api/2/attachment/<attachment id>`. `snapshot-contract.md` rule 19n applies. [PLANNED: #86]
-17. The broker MUST treat a `404` response as a missing ticket or a missing attachment. It MUST treat a `401` response as an authentication failure. It MUST treat a `403` response as a permission failure. It MUST treat another error status as a transport failure. Each case MUST become a failure result that names the case in the `error` field. [DONE: #82]
+17. These cases apply to a response from the site origin. The broker MUST treat a `404` response as a missing ticket or a missing attachment. It MUST treat a `401` response as an authentication failure. It MUST treat a `403` response as a permission failure. It MUST treat another error status as a transport failure. Each case MUST become a failure result that names the case in the `error` field. [PLANNED: #86]
+17a. The broker MUST treat a redirect target response with a status other than `200` as a transport failure. The failure result MUST name the case in the `error` field. [PLANNED: #86]
 
 ### Configuration
 
@@ -55,10 +56,10 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 ### Tests
 
 27. The broker test suite MUST run the broker against a local fake HTTPS endpoint. It MUST NOT reach a live Jira site. [DONE: #82]
-28. The fake endpoint MUST serve the real Jira Cloud response shapes: [PLANNED: #86]
+28. The fake endpoint MUST serve the response shapes of the real Jira Cloud: [PLANNED: #86]
 - The issue response for `fields=attachment`.
 - The content response as one redirect with an HTTPS `Location` on the media host.
-- The attachment bytes from a fake media endpoint on the redirect target. The download response media type differs from the metadata media type.
+- The attachment bytes from a fake media endpoint on the redirect target. The media type of the download response differs from the metadata media type.
 - The multipart upload request.
 - The singular delete request.
 The fake endpoint MUST reject an upload whose form field name is not `file`.
@@ -70,11 +71,12 @@ The fake endpoint MUST reject an upload whose form field name is not `file`.
 - The broker sends no credential to the redirect target.
 - The read returns the attachment bytes.
 31a. Tests MUST cover a certificate that does not verify. [DONE: #82]
-31b. Tests MUST cover a redirect that the broker rejects. The covered cases are: [PLANNED: #86]
+31b. Tests MUST cover a redirect flow that fails. The covered cases are: [PLANNED: #86]
 - A redirect response with no `Location` header.
 - A second redirect from the redirect target.
 - A redirect target on another host.
 - A redirect target that does not use HTTPS.
+- A redirect target response with a status other than `200`.
 - A redirect on the issue list response.
 32. Tests MUST cover a ticket with no candidate attachment and a ticket with several candidate attachments. [DONE: #82]
 33. Tests MUST cover a missing ticket, a missing attachment, and an upload failure. They MUST also cover a wrong upload form field name and a snapshot size that the site rejects. [DONE: #82]

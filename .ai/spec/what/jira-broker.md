@@ -46,7 +46,7 @@ Each case MUST become a failure result that names `transport failure` in the `er
 21. When `PI_SHARE_JIRA_BROKER_CONFIG` is set, the broker MUST read the config file from that entry instead. The entry MUST hold an absolute path. An entry that is not an absolute path MUST print a failure result that names the entry. [DONE: #82]
 22. When the config file is missing, is not JSON, or holds an invalid value, the broker MUST print a failure result that names the problem. A missing field counts as an invalid value. It MUST NOT prompt for a credential. `snapshot-contract.md` rule 29e applies. [DONE: #82]
 23. The extension MUST NOT read the broker config file. It MUST NOT read `PI_SHARE_JIRA_BROKER_CONFIG`. `snapshot-contract.md` rule 29b applies. [DONE: #82]
-23a. The broker MUST read the media host from `PI_SHARE_JIRA_MEDIA_HOST` when that entry is set. The entry MUST hold a host name. An entry that is empty or not a host name MUST print a failure result that names the entry. When the entry is not set, the media host MUST be `api.media.atlassian.com`. The extension MUST NOT read `PI_SHARE_JIRA_MEDIA_HOST`. [PLANNED: #86]
+23a. The broker MUST read the media host from `PI_SHARE_JIRA_MEDIA_HOST` when that entry is set. The entry MUST hold a host name. An entry that is empty or not a host name MUST print a failure result that names the entry. An entry that equals the host of `site` MUST also print a failure result that names the entry. When the entry is not set, the media host MUST be `api.media.atlassian.com`. The extension MUST NOT read `PI_SHARE_JIRA_MEDIA_HOST`. [PLANNED: #86]
 
 ### Install
 
@@ -89,7 +89,7 @@ The fake endpoint MUST reject an upload whose form field name is not `file`.
 34b. Tests MUST cover an attachment body that is not a JSON object. [DONE: #82]
 35. Tests MUST cover an attachment that exceeds 21 MiB. They MUST assert that the broker returns no partial content. [DONE: #82]
 36. Tests MUST cover a missing config file and a config file that is not JSON. They MUST also cover a config file with a missing field and an invalid `site` value. They MUST cover a `PI_SHARE_JIRA_BROKER_CONFIG` entry that is not an absolute path. They MUST also cover an empty `email` value and an empty `token` value. [DONE: #82]
-36a. Tests MUST cover a `PI_SHARE_JIRA_MEDIA_HOST` entry that is empty or not a host name. [PLANNED: #86]
+36a. Tests MUST cover a `PI_SHARE_JIRA_MEDIA_HOST` entry that is empty, is not a host name, or equals the host of `site`. [PLANNED: #86]
 37. Tests MUST assert that the broker sends the credential only to the site origin. They MUST assert that the result and standard error hold no credential. [DONE: #82]
 
 ### Release verification

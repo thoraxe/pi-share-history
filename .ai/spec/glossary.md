@@ -48,6 +48,7 @@
 | **Site URL** | The configured base URL of a Jira site. The extension reads `PI_SHARE_JIRA_SITE`. The broker reads `site` in its config file. |
 | **Site origin** | The scheme, host, and port of the configured Jira site URL. It holds no path. |
 | **Media host** | The host that serves Jira attachment bytes on the download redirect. The default is `api.media.atlassian.com`. `PI_SHARE_JIRA_MEDIA_HOST` overrides it. Only the broker reads it. |
+| **Redirect target** | The URI in the `Location` header of the content response. The broker fetches it with no credential. |
 | **Issue key** | The Jira issue identifier, for example `PROJ-123`. |
 | **Ticket** | A Jira issue. The words ticket and issue name the same thing. |
 | **Attachment name** | The file name of a Jira attachment. |

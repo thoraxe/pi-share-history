@@ -1,4 +1,4 @@
-# 0019 — The Jira broker download follows one redirect pinned to the Atlassian media host
+# 0019 — The Jira broker download follows at most one redirect pinned to the Atlassian media host
 
 - **Status:** Accepted
 - **Date:** 2026-12-17
@@ -13,7 +13,7 @@ The redirect is under the broker's control, so an open redirect on Jira could ot
 
 ## Decision
 
-The broker performs the content request with the Basic credential, does not follow a redirect automatically, and follows exactly one redirect. The redirect target must use HTTPS and must hold the host `api.media.atlassian.com`. The broker sends no credential to the redirect target.
+The broker performs the content request with the Basic credential, does not follow a redirect automatically, and follows at most one redirect. The redirect target must use HTTPS and must hold the host `api.media.atlassian.com`. The broker sends no credential to the redirect target.
 
 This decision narrows the no-redirect consequence of ADR 0018. Every other broker request still follows no redirect.
 

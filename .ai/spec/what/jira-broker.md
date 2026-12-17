@@ -29,6 +29,7 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 - The content response is a redirect with no `Location` header.
 - The redirect target breaks a condition in rule 11c.
 - The redirect target response is itself a redirect.
+Each case MUST become a failure result that names `transport failure` in the `error` field.
 12. The broker MUST reject an attachment whose `mimeType` metadata value is not the snapshot media type. It MUST compare the type and the subtype and MUST ignore media-type parameters. It MUST NOT check the media type of the download response. For the comparison, `snapshot-contract.md` rule 9a applies. [PLANNED: #86]
 13. The broker MUST stop a download when the attachment body exceeds 21 MiB. It MUST print a failure result. It MUST NOT print a result that holds partial content. [DONE: #82]
 14. For a write, the broker MUST upload the snapshot with `POST /rest/api/2/issue/<issue key>/attachments` as multipart form data. The file part MUST carry the attachment name and the snapshot media type. The form field name MUST be `file`. [DONE: #82]
@@ -45,7 +46,7 @@ The Jira broker is a reference CLI. It lives in `broker/` and implements the bro
 21. When `PI_SHARE_JIRA_BROKER_CONFIG` is set, the broker MUST read the config file from that entry instead. The entry MUST hold an absolute path. An entry that is not an absolute path MUST print a failure result that names the entry. [DONE: #82]
 22. When the config file is missing, is not JSON, or holds an invalid value, the broker MUST print a failure result that names the problem. A missing field counts as an invalid value. It MUST NOT prompt for a credential. `snapshot-contract.md` rule 29e applies. [DONE: #82]
 23. The extension MUST NOT read the broker config file. It MUST NOT read `PI_SHARE_JIRA_BROKER_CONFIG`. `snapshot-contract.md` rule 29b applies. [DONE: #82]
-23a. The broker MUST read the media host from `PI_SHARE_JIRA_MEDIA_HOST` when that entry is set. The entry MUST hold a host name. When the entry is not set, the media host MUST be `api.media.atlassian.com`. The extension MUST NOT read `PI_SHARE_JIRA_MEDIA_HOST`. [PLANNED: #86]
+23a. The broker MUST read the media host from `PI_SHARE_JIRA_MEDIA_HOST` when that entry is set. The entry MUST hold a host name. An entry that is empty or not a host name MUST print a failure result that names the entry. When the entry is not set, the media host MUST be `api.media.atlassian.com`. The extension MUST NOT read `PI_SHARE_JIRA_MEDIA_HOST`. [PLANNED: #86]
 
 ### Install
 
@@ -87,6 +88,7 @@ The fake endpoint MUST reject an upload whose form field name is not `file`.
 34b. Tests MUST cover an attachment body that is not a JSON object. [DONE: #82]
 35. Tests MUST cover an attachment that exceeds 21 MiB. They MUST assert that the broker returns no partial content. [DONE: #82]
 36. Tests MUST cover a missing config file and a config file that is not JSON. They MUST also cover a config file with a missing field and an invalid `site` value. They MUST cover a `PI_SHARE_JIRA_BROKER_CONFIG` entry that is not an absolute path. They MUST also cover an empty `email` value and an empty `token` value. [DONE: #82]
+36a. Tests MUST cover a `PI_SHARE_JIRA_MEDIA_HOST` entry that is empty or not a host name. [PLANNED: #86]
 37. Tests MUST assert that the broker sends the credential only to the site origin. They MUST assert that the result and standard error hold no credential. [DONE: #82]
 
 ### Release verification
@@ -126,4 +128,4 @@ The fake endpoint MUST reject an upload whose form field name is not `file`.
 | Ticket | Summary |
 |---|---|
 | #82 | Add the reference Jira broker CLI: the direct Jira Cloud REST transport, the config file, the install documentation, the test rules, and the release checklist. |
-| #86 | Match the real Jira Cloud download, delete, and media-type shapes: one pinned media redirect, the singular delete path, and the metadata media-type check. |
+| #86 | Match the real Jira Cloud download, delete, and media-type shapes: a pinned media redirect, the singular delete path, and the metadata media-type check. |
